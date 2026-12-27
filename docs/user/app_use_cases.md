@@ -10,6 +10,8 @@ This document describes common use-cases and scenarios for this App.
 
 The toolbar finds nodes by name, switches between an organic and a hierarchical layout, zooms, and reloads the topology without moving its nodes. Double-click a node or link to open it in Nautobot.
 
+The legend explains the types of lines that are on the diagram. Click its title to close or open it. **Download PNG** includes the legend while it is open.
+
 **Add Device** adds a device that the filters leave out. It can also create a new device, and a cable between it and another device, if the user has permission to add them. Added devices become part of the address of the page and of saved views. To remove one, use the **Also show** filter.
 
 ### Saved Views

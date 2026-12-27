@@ -41,6 +41,27 @@ EDGE_STYLES = {
 }
 
 
+DEFAULT_STYLE = {"color": "#2b7ce9", "width": 2}
+DISABLED_COLOR = "#9e9e9e"
+
+# Line types in the order of the legend. Types with the same label and style share an entry.
+LEGEND = {
+    "cable": "Cable",
+    "logical": "Interface connection",
+    "circuit": "Circuit",
+    "lldp confirmed": "Documented and seen by LLDP",
+    "lldp missing": "Documented, not seen by LLDP",
+    "lldp undocumented": "Seen by LLDP, not documented",
+    "lldp unknown": "Seen by LLDP, not documented",
+    "lldp unchecked": "Documented, not checked",
+    "power": "Power feed",
+    "power cable": "Power cable",
+    "ebgp": "eBGP session",
+    "ibgp": "iBGP session",
+    "bgp": "BGP session, type unknown",
+}
+
+
 def render_graph(graph, view=None):
     """Return the topology as JSON-serializable data, or None if there is no graph.
 
@@ -56,6 +77,7 @@ def render_graph(graph, view=None):
             for ref, obj in graph.nodes.items()
         ],
         "edges": [_edge(number, edge, graph.nodes) for number, edge in enumerate(graph.edges, start=1)],
+        "legend": _legend(graph.edges),
         "view": str(view.pk) if view else None,
     }
 
@@ -136,6 +158,23 @@ def _node(ref, obj, position, image):
     return node
 
 
+def _legend(edges):
+    """Return the meaning of the lines that are in the topology."""
+    kinds = {edge.kind for edge in edges if not edge.disabled}
+    entries = {}
+    for kind, label in LEGEND.items():
+        if kind not in kinds:
+            continue
+        if any(edge.color for edge in edges if edge.kind == kind):
+            label = f"{label} (may have its own color)"
+        entries[label] = {"label": label, **DEFAULT_STYLE, **EDGE_STYLES.get(kind, {})}
+    # Only BGP sessions can be disabled.
+    if disabled := [edge for edge in edges if edge.disabled]:
+        style = {**EDGE_STYLES[disabled[0].kind], "color": DISABLED_COLOR}
+        entries["disabled"] = {"label": "BGP session, disabled", **DEFAULT_STYLE, **style}
+    return list(entries.values())
+
+
 def _edge(number, edge, nodes):
     title = EDGE_TITLES.get(edge.kind, edge.kind)
     ends = []
@@ -152,7 +191,7 @@ def _edge(number, edge, nodes):
         "id": number,
         "from": node_id(edge.a.node),
         "to": node_id(edge.b.node),
-        "color": "#2b7ce9",
+        "color": DEFAULT_STYLE["color"],
         # The page inserts titles as HTML, so every value must be escaped.
         "title": format_html("{} between<br>{}<br>{}{}", title, *ends, details),
         **EDGE_STYLES.get(edge.kind, {}),
@@ -161,6 +200,8 @@ def _edge(number, edge, nodes):
         data["href"] = edge.url
     if edge.color:
         data["color"] = f"#{edge.color}"
+    if edge.disabled:
+        data["color"] = DISABLED_COLOR
     return data
 
 

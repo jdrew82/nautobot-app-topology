@@ -3,6 +3,7 @@ import { currentParameters, takePositions } from './address.js'
 import { getJson, send } from './api.js'
 import { downloadImage, downloadXml } from './downloads.js'
 import { HIERARCHICAL, ORGANIC, Topology } from './graph.js'
+import { setUpLegend } from './legend.js'
 
 const element = (id) => document.getElementById(id)
 const container = element('visgraph')
@@ -23,7 +24,14 @@ const topology = new Topology(container, async (id, position) => {
 // Available in the browser console.
 window.topology = topology
 
-if (topologyData) topology.load(topologyData, takePositions())
+const legend = setUpLegend(element('topology-legend'))
+
+function show(data, positions) {
+    topology.load(data, positions)
+    legend.show(data.legend)
+}
+
+if (topologyData) show(topologyData, takePositions())
 
 const onClick = (id, action) =>
     element(id)?.addEventListener('click', async (event) => {
@@ -54,9 +62,9 @@ onClick('btnTopologyZoomOut', () => topology.zoom(1 / 1.2))
 onClick('btnTopologyFit', () => topology.fit())
 onClick('btnTopologyRefresh', async () => {
     const data = await getJson(`plugins/topology/topology-data/?${currentParameters()}`)
-    topology.load(data, topology.positions())
+    show(data, topology.positions())
 })
-onClick('btnDownloadImage', () => downloadImage(container))
+onClick('btnDownloadImage', () => downloadImage(container, legend))
 onClick('btnDownloadXml', downloadXml)
 
 const search = element('topology-node-search')

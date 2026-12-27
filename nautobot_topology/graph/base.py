@@ -31,6 +31,7 @@ class Edge:
     b: Endpoint
     url: str = ""
     color: str = ""
+    disabled: bool = False
     # More (label, value) rows for the tooltip. Empty values are left out.
     details: Tuple[Tuple[str, Any], ...] = ()
 

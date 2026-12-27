@@ -17,8 +17,6 @@ from nautobot_bgp_models.models import (
 
 from nautobot_topology.graph.base import Edge, Endpoint, NodeRef, Provider
 
-DISABLED_COLOR = "9e9e9e"
-
 
 def inherited(endpoint, field):
     """Return the id in a foreign key of a peer endpoint, which it can inherit as described in the BGP Models app."""
@@ -76,7 +74,7 @@ class BgpProvider(Provider):
                     details.kind(pair),
                     *(Endpoint(node, details.port(node, endpoint)) for node, endpoint in zip(nodes, pair)),
                     url=peering.get_absolute_url(),
-                    color="" if enabled else DISABLED_COLOR,
+                    disabled=not enabled,
                     details=(
                         ("Status", peering.status.name if peering.status else None),
                         ("Enabled", None if enabled else "No"),
