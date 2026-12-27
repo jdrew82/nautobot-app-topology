@@ -68,7 +68,10 @@
 
   <div id="tabcontentwrapper" class="topology-main">
     <div class="panel-body">
-      <div id="visgraph"></div>
+      <div class="topology-canvas">
+        <div id="visgraph"></div>
+        {% include "nautobot_topology/includes/legend.html" %}
+      </div>
     </div>
   </div>
 
