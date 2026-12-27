@@ -1,0 +1,118 @@
+"""Stores LLDP neighbors and matches them with devices and interfaces in Nautobot."""
+
+import ipaddress
+import re
+from dataclasses import dataclass
+
+from django.db import transaction
+from django.db.models import Q
+from django.db.models.functions import Lower
+from django.utils import timezone
+from nautobot.dcim.models import Device
+from netutils.interface import canonical_interface_name
+
+from nautobot_topology.models import DiscoveredNeighbor, NeighborReport
+
+
+@dataclass(frozen=True)
+class Neighbor:
+    """A neighbor as a device describes it."""
+
+    local_port: str
+    remote_host: str = ""
+    remote_port: str = ""
+    remote_chassis_id: str = ""
+
+    @classmethod
+    def clean(cls, **values):
+        """Return a neighbor with values that fit the database."""
+        return cls(**{name: str(value or "").strip()[:255] for name, value in values.items()})
+
+
+@transaction.atomic
+def save_report(device, neighbors, source="", collected=None):
+    """Replace what is known about the neighbors of a device."""
+    values = {"collected": collected or timezone.now(), "source": source[:100]}
+    report, _ = NeighborReport.objects.update_or_create(device=device, defaults=values)
+
+    neighbors = list(dict.fromkeys(neighbors))
+    devices = find_devices({neighbor.remote_host for neighbor in neighbors})
+    ports = {pk: _Ports(match) for pk, match in {match.pk: match for match in devices.values()}.items()}
+    local_ports = _Ports(device)
+
+    # Keep the rows of neighbors that are still there, because saved views refer to them.
+    existing = {
+        Neighbor(row.local_port, row.remote_host, row.remote_port, row.remote_chassis_id): row
+        for row in report.neighbors.all()
+    }
+    for neighbor in neighbors:
+        row = existing.pop(neighbor, None) or DiscoveredNeighbor(report=report, **vars(neighbor))
+        row.interface = local_ports.find(neighbor.local_port)
+        row.remote_device = devices.get(neighbor.remote_host)
+        row.remote_interface = None
+        if row.remote_device:
+            row.remote_interface = ports[row.remote_device.pk].find(neighbor.remote_port)
+        if row.remote_interface:
+            # In a virtual chassis, the port can belong to another member than the one with the host name.
+            row.remote_device = row.remote_interface.parent
+        row.save()
+    report.neighbors.filter(pk__in=[row.pk for row in existing.values()]).delete()
+    return report
+
+
+def host_names(host):
+    """Return the full and the short form of a host name, in lower case."""
+    # Cisco Nexus switches append their serial number in parentheses.
+    full = re.sub(r"\(.*\)$", "", host).strip().rstrip(".").lower()
+    try:
+        ipaddress.ip_address(full)
+    except ValueError:
+        return full, full.split(".")[0]
+    return full, full
+
+
+def find_devices(hosts):
+    """Map host names to the devices that they stand for. Leave out names that are unknown or ambiguous."""
+    names = {host: host_names(host) for host in hosts}
+    names = {host: forms for host, forms in names.items() if all(forms)}
+    if not names:
+        return {}
+    query = Q(lower_name__in={form for forms in names.values() for form in forms})
+    for _, short in names.values():
+        query |= Q(lower_name__startswith=f"{short}.")
+    candidates = list(Device.objects.annotate(lower_name=Lower("name")).filter(query))
+
+    found = {}
+    for host, (full, short) in names.items():
+        # Prefer the same name, then a device without the domain, then one with a domain that the host left out.
+        levels = [
+            [device for device in candidates if device.lower_name == full],
+            [device for device in candidates if device.lower_name == short],
+            [device for device in candidates if full == short and device.lower_name.startswith(f"{short}.")],
+        ]
+        best = next((level for level in levels if level), [])
+        if len(best) == 1:
+            found[host] = best[0]
+    return found
+
+
+class _Ports:  # pylint: disable=too-few-public-methods
+    """Finds the interfaces of a device by the names that LLDP reports."""
+
+    def __init__(self, device):
+        """Load the interfaces. Those of a virtual chassis belong to its master."""
+        self.exact, self.canonical = {}, {}
+        for interface in device.vc_interfaces:
+            self.exact[interface.name.lower()] = interface
+            # Two interfaces that only differ in how they are abbreviated are ambiguous.
+            name = canonical_interface_name(interface.name).lower()
+            self.canonical[name] = None if name in self.canonical else interface
+
+    def find(self, name):
+        """Return the interface with a name, however it is abbreviated, or None."""
+        # Junos can report the logical unit, such as ge-0/0/0.0.
+        for candidate in (name, re.sub(r"\.0$", "", name)):
+            found = self.exact.get(candidate.lower()) or self.canonical.get(canonical_interface_name(candidate).lower())
+            if found:
+                return found
+        return None

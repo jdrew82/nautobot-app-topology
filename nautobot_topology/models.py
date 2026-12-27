@@ -9,6 +9,7 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.http import QueryDict
 from django.urls import reverse
+from django.utils import timezone
 from nautobot.apps.models import BaseModel, PrimaryModel, extras_features
 
 from nautobot_topology.utils import (
@@ -193,8 +194,60 @@ class IndividualOptions(BaseModel):
     show_circuit = models.BooleanField(default=False)
     show_power = models.BooleanField(default=False)
     show_bgp = models.BooleanField(default=False)
+    show_lldp = models.BooleanField(default=False)
     draw_default_layout = models.BooleanField(default=False)
 
     def __str__(self):
         """Return the stored user id as text."""
         return f"{self.user_id}"
+
+
+class NeighborReport(BaseModel):
+    """What a device saw on its links when it was last asked for its LLDP neighbors.
+
+    A device has one report, which the next one replaces. A report without neighbors tells that the device
+    was asked and saw nothing. A device without a report was never asked.
+    """
+
+    device = models.OneToOneField("dcim.Device", on_delete=models.CASCADE, related_name="+")
+    collected = models.DateTimeField(default=timezone.now)
+    source = models.CharField(max_length=100, blank=True, help_text="Where the report comes from")
+
+    natural_key_field_names = ["pk"]
+
+    class Meta:
+        """Model metadata."""
+
+        ordering = ["device"]
+
+    def __str__(self):
+        """Return the name of the device."""
+        return str(self.device)
+
+
+class DiscoveredNeighbor(BaseModel):
+    """A neighbor in a report, as the device described it and as the matching objects in Nautobot."""
+
+    report = models.ForeignKey(NeighborReport, on_delete=models.CASCADE, related_name="neighbors")
+    local_port = models.CharField(max_length=255)
+    remote_host = models.CharField(max_length=255, blank=True)
+    remote_port = models.CharField(max_length=255, blank=True)
+    remote_chassis_id = models.CharField("remote chassis ID", max_length=255, blank=True)
+
+    # Empty if Nautobot has no such object, or several that match equally well.
+    interface = models.ForeignKey("dcim.Interface", on_delete=models.SET_NULL, related_name="+", null=True, blank=True)
+    remote_device = models.ForeignKey("dcim.Device", on_delete=models.SET_NULL, related_name="+", null=True, blank=True)
+    remote_interface = models.ForeignKey(
+        "dcim.Interface", on_delete=models.SET_NULL, related_name="+", null=True, blank=True
+    )
+
+    natural_key_field_names = ["pk"]
+
+    class Meta:
+        """Model metadata."""
+
+        ordering = ["report", "local_port", "remote_host"]
+
+    def __str__(self):
+        """Return the name that the neighbor gave, or else its chassis ID."""
+        return self.remote_host or self.remote_chassis_id or "Unknown neighbor"

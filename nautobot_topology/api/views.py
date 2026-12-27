@@ -8,21 +8,26 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.http import HttpResponse, JsonResponse
 from drf_spectacular.utils import extend_schema
+from nautobot.apps.api import ModelViewSet, ReadOnlyModelViewSet
+from nautobot.dcim.models import Device
 from nautobot.extras.api.views import NautobotModelViewSet
 from nautobot.extras.models import Role
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet, ViewSet
 
 from nautobot_topology.api.serializers import (
+    DiscoveredNeighborSerializer,
+    NeighborReportSerializer,
     RoleImageSerializer,
     TopologyDummySerializer,
     TopologyViewSerializer,
 )
-from nautobot_topology.filters import TopologyViewFilterSet
+from nautobot_topology.filters import DiscoveredNeighborFilterSet, NeighborReportFilterSet, TopologyViewFilterSet
 from nautobot_topology.graph import node_id, parse_node_id
-from nautobot_topology.models import DEFAULT_VIEW_NAME, RoleImage, TopologyView
+from nautobot_topology.models import DEFAULT_VIEW_NAME, DiscoveredNeighbor, NeighborReport, RoleImage, TopologyView
 from nautobot_topology.utils import export_data_to_xml, get_image_from_url
 from nautobot_topology.views import (
     filtered_topology_devices_and_options,
@@ -44,6 +49,35 @@ class TopologyViewViewSet(NautobotModelViewSet):  # pylint: disable=too-many-anc
     queryset = TopologyView.objects.all()
     serializer_class = TopologyViewSerializer
     filterset_class = TopologyViewFilterSet
+
+
+class DiscoveredNeighborViewSet(ReadOnlyModelViewSet):  # pylint: disable=too-many-ancestors
+    """REST API for LLDP neighbors. To change them, send a new report of the device."""
+
+    queryset = DiscoveredNeighbor.objects.all()
+    serializer_class = DiscoveredNeighborSerializer
+    filterset_class = DiscoveredNeighborFilterSet
+
+
+class NeighborReportViewSet(ModelViewSet):  # pylint: disable=too-many-ancestors
+    """REST API for the LLDP neighbors that a device reports. A new report replaces the previous one."""
+
+    queryset = NeighborReport.objects.prefetch_related("neighbors")
+    serializer_class = NeighborReportSerializer
+    filterset_class = NeighborReportFilterSet
+    http_method_names = ["get", "post", "delete", "head", "options"]
+
+    def perform_create(self, serializer):
+        """Require permission to view the device of the report, and to change a report that it replaces."""
+        reports = serializer.validated_data
+        reports = reports if isinstance(reports, list) else [reports]
+        devices = {report["device"].pk for report in reports}
+        viewable = Device.objects.restrict(self.request.user, "view").filter(pk__in=devices)
+        existing = NeighborReport.objects.filter(device__in=devices)
+        changeable = existing.restrict(self.request.user, "change")
+        if viewable.count() != len(devices) or changeable.count() != existing.count():
+            raise PermissionDenied()
+        super().perform_create(serializer)
 
 
 class SaveCoordsViewSet(GenericViewSet):

@@ -7,6 +7,8 @@ from nautobot_topology.api import views
 router = OrderedDefaultRouter()
 
 router.register("views", views.TopologyViewViewSet)
+router.register("discovered-neighbors", views.DiscoveredNeighborViewSet)
+router.register("neighbor-reports", views.NeighborReportViewSet)
 router.register("save-coords", views.SaveCoordsViewSet, basename="savecoords")
 router.register("images", views.SaveRoleImageViewSet)
 router.register("xml-export", views.ExportTopoToXML, basename="xmlexport")

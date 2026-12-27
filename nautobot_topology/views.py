@@ -21,16 +21,17 @@ from nautobot.apps.ui import Button, ObjectDetailContent, ObjectFieldsPanel, Sec
 from nautobot.apps.views import NautobotUIViewSet
 from nautobot.core.forms.forms import DynamicFilterFormSet
 from nautobot.core.utils.requests import get_filterable_params_from_filter_params
-from nautobot.core.views.mixins import ObjectListViewMixin
+from nautobot.core.views.mixins import ObjectDetailViewMixin, ObjectListViewMixin
 from nautobot.core.views.utils import check_filter_for_display
 from nautobot.dcim.models import Device
 from nautobot.extras.models import Role
 
-from nautobot_topology.api.serializers import TopologyViewSerializer
-from nautobot_topology.filters import DeviceFilterSet, TopologyViewFilterSet
+from nautobot_topology.api.serializers import DiscoveredNeighborSerializer, TopologyViewSerializer
+from nautobot_topology.filters import DeviceFilterSet, DiscoveredNeighborFilterSet, TopologyViewFilterSet
 from nautobot_topology.forms import (
     AddDeviceForm,
     DeviceFilterForm,
+    DiscoveredNeighborFilterForm,
     IndividualOptionsForm,
     TopologyViewBulkEditForm,
     TopologyViewFilterForm,
@@ -41,11 +42,12 @@ from nautobot_topology.graph.service import NODE_TYPES
 from nautobot_topology.models import (
     DEFAULT_VIEW_NAME,
     INDIVIDUAL_OPTIONS_BOOL_DISPLAY_FIELDS,
+    DiscoveredNeighbor,
     IndividualOptions,
     RoleImage,
     TopologyView,
 )
-from nautobot_topology.tables import TopologyViewTable
+from nautobot_topology.tables import DiscoveredNeighborTable, TopologyViewTable
 from nautobot_topology.utils import (
     CONF_IMAGE_DIR,
     DISPLAY_FLAGS,
@@ -313,6 +315,44 @@ class TopologyViewUIViewSet(NautobotUIViewSet):
             ),
         ),
         extra_buttons=(TopologyLinkButton(label="Open Topology", icon="mdi-graph-outline", weight=100),),
+    )
+
+
+class DiscoveredNeighborUIViewSet(ObjectDetailViewMixin, ObjectListViewMixin):  # pylint: disable=abstract-method
+    """List and detail pages of LLDP neighbors, which only change when a device is read again."""
+
+    queryset = DiscoveredNeighbor.objects.select_related(
+        "interface", "remote_device", "remote_interface", "report__device"
+    )
+    serializer_class = DiscoveredNeighborSerializer
+    table_class = DiscoveredNeighborTable
+    filterset_class = DiscoveredNeighborFilterSet
+    filterset_form_class = DiscoveredNeighborFilterForm
+    action_buttons = ()
+
+    object_detail_content = ObjectDetailContent(
+        panels=(
+            ObjectFieldsPanel(
+                section=SectionChoices.LEFT_HALF,
+                weight=100,
+                label="Reported",
+                fields=("local_port", "remote_host", "remote_port", "remote_chassis_id"),
+            ),
+            ObjectFieldsPanel(
+                section=SectionChoices.RIGHT_HALF,
+                weight=100,
+                label="In Nautobot",
+                fields=("report__device", "interface", "remote_device", "remote_interface"),
+                key_transforms={"report__device": "Device"},
+            ),
+            ObjectFieldsPanel(
+                section=SectionChoices.RIGHT_HALF,
+                weight=200,
+                label="Report",
+                fields=("report__collected", "report__source"),
+                key_transforms={"report__collected": "Last Checked", "report__source": "Source"},
+            ),
+        )
     )
 
 

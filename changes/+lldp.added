@@ -1,0 +1,3 @@
+Added a layer that compares links with the LLDP neighbors that devices report.
+Added a job that reads LLDP neighbors over NAPALM, and a REST API that takes them from other tools.
+Added a page with the discovered neighbors.

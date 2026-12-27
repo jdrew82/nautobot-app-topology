@@ -19,7 +19,7 @@ class OspfProvider(Provider):
             )
 ```
 
-1. Add the class to `PROVIDERS`.
+1. Add the class to `PROVIDERS` in `nautobot_topology/graph/service.py`.
 2. Add its flag to `DISPLAY_FLAGS` in `nautobot_topology/utils.py`, to `DeviceFilterForm` and `IndividualOptionsForm`, and as a field to `IndividualOptions`.
 3. Give its edge kind a title and style in `nautobot_topology/graph/render.py`. For a new type of node, also add it to `NODE_TYPES` in `nautobot_topology/graph/service.py`, and its label and details to the renderer.
 4. Implement `neighbors()` if the "show neighbors" option should follow the layer's links.

@@ -7,6 +7,7 @@ from nautobot_topology import views
 
 router = NautobotUIViewSetRouter()
 router.register("views", views.TopologyViewUIViewSet)
+router.register("discovered-neighbors", views.DiscoveredNeighborUIViewSet)
 
 urlpatterns = [
     path("topology/", views.TopologyHomeView.as_view(), name="home"),

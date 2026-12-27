@@ -44,6 +44,7 @@ DISPLAY_FLAGS = (
     "show_circuit",
     "show_power",
     "show_bgp",
+    "show_lldp",
 )
 
 # App-relative path prefix for image lookup
@@ -201,6 +202,8 @@ class LinePattern:  # pylint: disable=too-few-public-methods
     power = [5, 5, 3, 3]
     logical = [1, 10, 1, 10]
     bgp = [12, 6]
+    lldp_missing = [4, 6]
+    lldp_undocumented = [14, 4, 3, 4]
 
 
 def export_data_to_xml(data: dict):  # pylint: disable=too-many-branches,too-many-statements
@@ -263,6 +266,10 @@ def export_data_to_xml(data: dict):  # pylint: disable=too-many-branches,too-man
                 dashes = "dashed=1;dashPattern=6 6;"
             if edge["dashes"] == LinePattern.bgp:
                 dashes = "dashed=1;dashPattern=12 6;strokeWidth=2;"
+            if edge["dashes"] == LinePattern.lldp_missing:
+                dashes = "dashed=1;dashPattern=4 6;strokeWidth=3;"
+            if edge["dashes"] == LinePattern.lldp_undocumented:
+                dashes = "dashed=1;dashPattern=14 4 3 4;strokeWidth=3;"
             if edge["dashes"] == LinePattern.logical:
                 dashes = "dashed=1;dashPattern=1 4;strokeWidth=2;"
 

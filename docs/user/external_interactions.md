@@ -13,5 +13,22 @@ This document describes external dependencies and prerequisites for this App to 
 
 ## Nautobot REST API endpoints
 
-!!! warning "Developer Note - Remove Me!"
-    API documentation in this doc - including python request examples, curl examples, postman collections referred etc.
+### LLDP Neighbors
+
+Tools that already collect LLDP neighbors can send them to `/api/plugins/topology/neighbor-reports/`. A report contains all neighbors of a device and replaces the previous one. An empty list means that the device was read and has no neighbors. Several reports can be sent as a list.
+
+```shell
+curl -X POST https://nautobot.example.com/api/plugins/topology/neighbor-reports/ \
+  -H "Authorization: Token $TOKEN" -H "Content-Type: application/json" \
+  -d '{
+    "device": {"name": "nyc-leaf-1"},
+    "source": "My collector",
+    "neighbors": [
+      {"local_port": "Ethernet49", "remote_host": "nyc-spine-1.example.com", "remote_port": "Ethernet1/1"}
+    ]
+  }'
+```
+
+Only `local_port` is required for a neighbor. `remote_chassis_id` is optional too, and so is `collected`, the time when the device was read. This takes permission to view the device, to add neighbor reports and, to replace one, to change neighbor reports.
+
+`/api/plugins/topology/discovered-neighbors/` lists single neighbors with the devices and interfaces that they match. For example, `?in_nautobot=false` returns those whose device is not in Nautobot.

@@ -22,6 +22,7 @@ from nautobot.extras.models import Role, Status, Tag
 from nautobot.ipam.models import IPAddress, IPAddressToInterface, Namespace, Prefix
 
 from nautobot_topology.graph.optional import HAS_BGP_MODELS
+from nautobot_topology.management.demo_lldp import create_demo_reports
 from nautobot_topology.management.demo_power import DemoPower
 
 if HAS_BGP_MODELS:
@@ -121,6 +122,11 @@ class Command(BaseCommand):
             help="Leave out the power panels, power feeds, UPSs and PDUs.",
         )
         parser.add_argument(
+            "--no-lldp",
+            action="store_true",
+            help="Leave out the LLDP neighbors.",
+        )
+        parser.add_argument(
             "--no-bgp",
             action="store_true",
             help="Leave out the BGP sessions. They are always left out if the BGP Models app is not installed.",
@@ -132,6 +138,9 @@ class Command(BaseCommand):
             self._flush()
             return
         self._populate(power=not options["no_power"], bgp=HAS_BGP_MODELS and not options["no_bgp"])
+        if not options["no_lldp"]:
+            count = create_demo_reports()
+            self.stdout.write(f"  Created {count} LLDP reports")
 
     # ------------------------------------------------------------------
     # Flush
