@@ -10,17 +10,10 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("dcim", "0081_alter_device_device_redundancy_group_priority_and_more"),
-        ("nautobot_topology", "0002_individualoptions_show_bgp"),
+        ("nautobot_topology", "0003_individualoptions_show_lldp"),
     ]
 
     operations = [
-        # The table has one small row per user, so adding a column with a default is safe.
-        # pylint: disable-next=unknown-option-value,new-db-field-with-default
-        migrations.AddField(
-            model_name="individualoptions",
-            name="show_lldp",
-            field=models.BooleanField(default=False),
-        ),
         migrations.CreateModel(
             name="NeighborReport",
             fields=[
