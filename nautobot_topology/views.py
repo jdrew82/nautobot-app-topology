@@ -47,6 +47,7 @@ from nautobot_topology.models import (
     RoleImage,
     TopologyView,
 )
+from nautobot_topology.neighbors import with_viewable_matches
 from nautobot_topology.tables import DiscoveredNeighborTable, TopologyViewTable
 from nautobot_topology.utils import (
     CONF_IMAGE_DIR,
@@ -321,14 +322,16 @@ class TopologyViewUIViewSet(NautobotUIViewSet):
 class DiscoveredNeighborUIViewSet(ObjectDetailViewMixin, ObjectListViewMixin):  # pylint: disable=abstract-method
     """List and detail pages of LLDP neighbors, which only change when a device is read again."""
 
-    queryset = DiscoveredNeighbor.objects.select_related(
-        "interface", "remote_device", "remote_interface", "report__device"
-    )
+    queryset = DiscoveredNeighbor.objects.select_related("report__device")
     serializer_class = DiscoveredNeighborSerializer
     table_class = DiscoveredNeighborTable
     filterset_class = DiscoveredNeighborFilterSet
     filterset_form_class = DiscoveredNeighborFilterForm
     action_buttons = ()
+
+    def get_queryset(self):
+        """Leave out what the user may not view."""
+        return with_viewable_matches(super().get_queryset(), self.request.user)
 
     object_detail_content = ObjectDetailContent(
         panels=(
@@ -342,8 +345,18 @@ class DiscoveredNeighborUIViewSet(ObjectDetailViewMixin, ObjectListViewMixin):  
                 section=SectionChoices.RIGHT_HALF,
                 weight=100,
                 label="In Nautobot",
-                fields=("report__device", "interface", "remote_device", "remote_interface"),
-                key_transforms={"report__device": "Device"},
+                fields=(
+                    "report__device",
+                    "viewable_interface",
+                    "viewable_remote_device",
+                    "viewable_remote_interface",
+                ),
+                key_transforms={
+                    "report__device": "Device",
+                    "viewable_interface": "Interface",
+                    "viewable_remote_device": "Remote Device",
+                    "viewable_remote_interface": "Remote Interface",
+                },
             ),
             ObjectFieldsPanel(
                 section=SectionChoices.RIGHT_HALF,

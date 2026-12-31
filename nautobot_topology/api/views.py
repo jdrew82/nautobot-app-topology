@@ -28,6 +28,7 @@ from nautobot_topology.api.serializers import (
 from nautobot_topology.filters import DiscoveredNeighborFilterSet, NeighborReportFilterSet, TopologyViewFilterSet
 from nautobot_topology.graph import node_id, parse_node_id
 from nautobot_topology.models import DEFAULT_VIEW_NAME, DiscoveredNeighbor, NeighborReport, RoleImage, TopologyView
+from nautobot_topology.neighbors import lock_devices, with_viewable_matches
 from nautobot_topology.utils import export_data_to_xml, get_image_from_url
 from nautobot_topology.views import (
     filtered_topology_devices_and_options,
@@ -58,6 +59,10 @@ class DiscoveredNeighborViewSet(ReadOnlyModelViewSet):  # pylint: disable=too-ma
     serializer_class = DiscoveredNeighborSerializer
     filterset_class = DiscoveredNeighborFilterSet
 
+    def get_queryset(self):
+        """Leave out what the user may not view."""
+        return with_viewable_matches(super().get_queryset(), self.request.user)
+
 
 class NeighborReportViewSet(ModelViewSet):  # pylint: disable=too-many-ancestors
     """REST API for the LLDP neighbors that a device reports. A new report replaces the previous one."""
@@ -67,11 +72,18 @@ class NeighborReportViewSet(ModelViewSet):  # pylint: disable=too-many-ancestors
     filterset_class = NeighborReportFilterSet
     http_method_names = ["get", "post", "delete", "head", "options"]
 
+    def get_queryset(self):
+        """Leave out the reports of devices that the user may not view."""
+        return super().get_queryset().filter(device__in=Device.objects.restrict(self.request.user, "view"))
+
+    @transaction.atomic
     def perform_create(self, serializer):
         """Require permission to view the device of the report, and to change a report that it replaces."""
         reports = serializer.validated_data
         reports = reports if isinstance(reports, list) else [reports]
         devices = {report["device"].pk for report in reports}
+        # Another report must not appear between the check and the change.
+        lock_devices(devices)
         viewable = Device.objects.restrict(self.request.user, "view").filter(pk__in=devices)
         existing = NeighborReport.objects.filter(device__in=devices)
         changeable = existing.restrict(self.request.user, "change")

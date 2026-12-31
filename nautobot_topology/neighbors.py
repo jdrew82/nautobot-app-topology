@@ -5,10 +5,10 @@ import re
 from dataclasses import dataclass
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from django.db.models.functions import Lower
 from django.utils import timezone
-from nautobot.dcim.models import Device
+from nautobot.dcim.models import Device, Interface
 from netutils.interface import canonical_interface_name
 
 from nautobot_topology.models import DiscoveredNeighbor, NeighborReport
@@ -29,9 +29,31 @@ class Neighbor:
         return cls(**{name: str(value or "").strip()[:255] for name, value in values.items()})
 
 
+def with_viewable_matches(neighbors, user):
+    """Leave out neighbors of devices that the user may not view, and add what they match as far as the user may view it.
+
+    Each neighbor gets the attributes `viewable_interface`, `viewable_remote_device` and `viewable_remote_interface`.
+    """
+    devices, interfaces = Device.objects.restrict(user, "view"), Interface.objects.restrict(user, "view")
+    # Nautobot's views can apply this twice, but a queryset cannot have the same attributes twice.
+    neighbors = neighbors.filter(report__device__in=devices).prefetch_related(None)
+    return neighbors.prefetch_related(
+        Prefetch("interface", queryset=interfaces, to_attr="viewable_interface"),
+        Prefetch("remote_device", queryset=devices, to_attr="viewable_remote_device"),
+        Prefetch("remote_interface", queryset=interfaces, to_attr="viewable_remote_interface"),
+    )
+
+
+def lock_devices(pks):
+    """Wait for other reports of the devices to be saved. Holds the locks until the end of the transaction."""
+    # The same order everywhere prevents deadlocks.
+    list(Device.objects.select_for_update().filter(pk__in=pks).order_by("pk").values_list("pk", flat=True))
+
+
 @transaction.atomic
 def save_report(device, neighbors, source="", collected=None):
     """Replace what is known about the neighbors of a device."""
+    lock_devices([device.pk])
     values = {"collected": collected or timezone.now(), "source": source[:100]}
     report, _ = NeighborReport.objects.update_or_create(device=device, defaults=values)
 
@@ -100,13 +122,16 @@ class _Ports:  # pylint: disable=too-few-public-methods
     """Finds the interfaces of a device by the names that LLDP reports."""
 
     def __init__(self, device):
-        """Load the interfaces. Those of a virtual chassis belong to its master."""
+        """Load the interfaces, including those of modules. Those of a virtual chassis belong to its master."""
         self.exact, self.canonical = {}, {}
         for interface in device.vc_interfaces:
-            self.exact[interface.name.lower()] = interface
-            # Two interfaces that only differ in how they are abbreviated are ambiguous.
-            name = canonical_interface_name(interface.name).lower()
-            self.canonical[name] = None if name in self.canonical else interface
+            # A name is ambiguous if two members of a virtual chassis have it, or if two names only differ in
+            # how they are abbreviated.
+            for names, name in (
+                (self.exact, interface.name.lower()),
+                (self.canonical, canonical_interface_name(interface.name).lower()),
+            ):
+                names[name] = None if name in names else interface
 
     def find(self, name):
         """Return the interface with a name, however it is abbreviated, or None."""

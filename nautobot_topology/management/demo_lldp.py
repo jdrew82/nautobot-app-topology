@@ -30,7 +30,12 @@ def create_demo_reports():
     interfaces = Interface.objects.filter(device__in=devices.values()).select_related("device").in_bulk()
     interface_type = ContentType.objects.get_for_model(Interface)
     paths = CablePath.objects.filter(
-        origin_type=interface_type, origin_id__in=interfaces, destination_type=interface_type, is_active=True
+        origin_type=interface_type,
+        origin_id__in=interfaces,
+        destination_type=interface_type,
+        # The demo devices can also have cables to others.
+        destination_id__in=interfaces,
+        is_active=True,
     )
 
     seen = defaultdict(list)

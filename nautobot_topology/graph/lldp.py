@@ -35,8 +35,10 @@ class LldpProvider(LogicalConnectionProvider):
         )
 
     def neighbors(self):
-        """Return the devices at the other end of the links that LLDP found."""
-        return {pk for row in self.reported() for pk in (local_device(row), row.remote_device_id) if pk}
+        """Return the devices at the other end of the links that LLDP found or that Nautobot documents."""
+        return super().neighbors() | {
+            pk for row in self.reported() for pk in (local_device(row), row.remote_device_id) if pk
+        }
 
     def collect(self, graph):
         """Add an edge for each link that Nautobot documents or that a device sees."""

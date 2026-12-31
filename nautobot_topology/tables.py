@@ -36,9 +36,10 @@ class DiscoveredNeighborTable(BaseTable):
     pk = ToggleColumn()
     device = tables.Column(accessor="report__device", linkify=True)
     local_port = tables.Column(linkify=True)
-    interface = tables.Column(linkify=True)
-    remote_device = tables.Column(linkify=True)
-    remote_interface = tables.Column(linkify=True)
+    # What the user may view of the matching objects. See `with_viewable_matches()`.
+    interface = tables.Column(accessor="viewable_interface", linkify=True, orderable=False)
+    remote_device = tables.Column(accessor="viewable_remote_device", linkify=True, orderable=False)
+    remote_interface = tables.Column(accessor="viewable_remote_interface", linkify=True, orderable=False)
     collected = tables.DateTimeColumn(accessor="report__collected", verbose_name="Last Checked")
     source = tables.Column(accessor="report__source")
 

@@ -65,6 +65,25 @@ class DiscoveredNeighborSerializer(ValidatedModelSerializer):  # pylint: disable
         model = DiscoveredNeighbor
         fields = "__all__"
 
+    def to_representation(self, instance):
+        """Leave out matching objects that the user may not view."""
+        data = super().to_representation(instance)
+        for name in ("interface", "remote_device", "remote_interface"):
+            if data.get(name) is not None and not self._is_viewable(instance, name):
+                data[name] = None
+        return data
+
+    def _is_viewable(self, instance, name):
+        attribute = f"viewable_{name}"
+        if hasattr(instance, attribute):
+            return getattr(instance, attribute) is not None
+        # Others, such as Nautobot's export job, bring their own queryset.
+        request = self.context.get("request")
+        if request is None:
+            return False
+        model = DiscoveredNeighbor._meta.get_field(name).related_model
+        return model.objects.restrict(request.user, "view").filter(pk=getattr(instance, f"{name}_id")).exists()
+
 
 class ReportedNeighborSerializer(serializers.Serializer):  # pylint: disable=abstract-method
     """A neighbor as a device describes it."""

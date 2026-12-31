@@ -86,4 +86,4 @@ An administrator has to enable the job **Discover LLDP Neighbors** first. It rea
 
 A device that cannot be read keeps its last report. Other tools can send reports through the [REST API](external_interactions.md#lldp-neighbors).
 
-Users need permission to view neighbor reports and discovered neighbors to see the comparison.
+Users need permission to view neighbor reports and discovered neighbors to see the comparison. Neighbors of devices that they may not view do not appear.

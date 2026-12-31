@@ -9,7 +9,7 @@ from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection
-from django.test import override_settings
+from django.test import RequestFactory, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from nautobot.apps.testing import TransactionTestCase, create_job_result_and_run_job
@@ -17,11 +17,16 @@ from nautobot.dcim.models import (
     Cable,
     Device,
     DeviceType,
+    FrontPort,
     Interface,
     Location,
     LocationType,
     Manufacturer,
+    Module,
+    ModuleBay,
+    ModuleType,
     Platform,
+    RearPort,
     VirtualChassis,
 )
 from nautobot.extras.choices import (
@@ -34,7 +39,9 @@ from nautobot.users.models import ObjectPermission
 
 import nautobot_topology
 from nautobot_topology import jobs
+from nautobot_topology.api.serializers import DiscoveredNeighborSerializer
 from nautobot_topology.graph.render import EDGE_STYLES
+from nautobot_topology.management.demo_lldp import create_demo_reports
 from nautobot_topology.models import DiscoveredNeighbor, NeighborReport
 from nautobot_topology.neighbors import Neighbor, find_devices, save_report
 from nautobot_topology.tests.base import TopologyTestCase, connect
@@ -189,6 +196,17 @@ class LldpTopologyTest(LldpTestCase):
         self.assertIn("discovered-neighbor", node["image"])
         self.assertHttpStatus(self.client.get(node["href"]), 200)
 
+    def test_documented_neighbors(self):
+        """Neighbors include devices that LLDP does not see, even behind a patch panel."""
+        leaf, spine = self.demo_interface("nyc-dc1-leaf-1", "Ethernet40"), self.demo_device("lax-dc1-spine-1")
+        panel = self.demo_device("nyc-dc1-leaf-2")
+        rear = RearPort.objects.create(device=panel, name="Rear", type="8p8c", positions=1)
+        front = FrontPort.objects.create(device=panel, name="Front", type="8p8c", rear_port=rear, rear_port_position=1)
+        connect(leaf, front)
+        connect(rear, self.demo_interface(spine.name, "Ethernet1/8"))
+        graph = self.lldp(name="nyc-dc1-leaf-1", show_neighbors="on")
+        self.assertIn(("lax-dc1-spine-1", "nyc-dc1-leaf-1"), self.by_kind(graph)["lldp missing"])
+
     def test_unknown_host_of_a_neighbor(self):
         """Unknown hosts only appear next to selected devices, not next to their neighbors."""
         graph = self.lldp(name="nyc-dc1-spine-1", show_neighbors="on")
@@ -299,6 +317,34 @@ class MatchingTest(LldpTestCase):
                 self.assertEqual(row.interface, self.demo_interface("nyc-dc1-spine-1", "Ethernet1/1"))
                 self.assertEqual(row.remote_interface, self.demo_interface("nyc-dc1-leaf-1", "Ethernet49"))
 
+    def test_same_interface_name_in_a_virtual_chassis(self):
+        """A name that two members of a virtual chassis have matches neither of them."""
+        master = self.demo_device("nyc-dc1-leaf-1")
+        chassis = VirtualChassis.objects.create(name="stack")
+        for position, name in enumerate(("nyc-dc1-leaf-1", "nyc-dc1-leaf-2"), start=1):
+            Device.objects.filter(name=name).update(virtual_chassis=chassis, vc_position=position)
+        VirtualChassis.objects.filter(pk=chassis.pk).update(master=master)
+        row = self.report("nyc-dc1-spine-1", ("Ethernet1/1", "nyc-dc1-leaf-1", "Ethernet49")).neighbors.get()
+        self.assertEqual(row.remote_device, master)
+        self.assertIsNone(row.remote_interface)
+
+    def test_interfaces_of_modules(self):
+        """Interfaces match if they are on a module, or on a module in another one."""
+        device = self.demo_device("nyc-dc1-spine-1")
+        status = Status.objects.get_for_model(Module).first()
+        module_type = ModuleType.objects.create(manufacturer=Manufacturer.objects.first(), model="Line card")
+        parent = {"parent_device": device}
+        for name in ("Ethernet7/1", "Ethernet7/2"):
+            bay = ModuleBay.objects.create(name=name, position=name, **parent)
+            module = Module.objects.create(module_type=module_type, parent_module_bay=bay, status=status)
+            Interface.objects.create(
+                name=name, module=module, status=Status.objects.get_for_model(Interface).first(), type="other"
+            )
+            row = self.report("nyc-dc1-leaf-1", ("Ethernet49", "nyc-dc1-spine-1", name)).neighbors.get()
+            self.assertEqual(getattr(row.remote_interface, "module", None), module)
+            self.assertEqual(row.remote_device, device)
+            parent = {"parent_module": module}
+
     def test_new_report_replaces_the_old_one(self):
         """Neighbors that are still there keep their row, and the others disappear."""
         first = self.report("nyc-dc1-leaf-1", ("Ethernet1", "a"), ("Ethernet2", "b"))
@@ -308,6 +354,11 @@ class MatchingTest(LldpTestCase):
         self.assertGreater(second.collected, first.collected)
         self.assertEqual(sorted(row.remote_host for row in second.neighbors.all()), ["a", "c"])
         self.assertTrue(second.neighbors.filter(pk=kept.pk).exists())
+
+    def test_demo_device_with_other_cables(self):
+        """The demo data can be created if a demo device is connected to another one."""
+        Device.objects.get(name="nyc-dc1-leaf-1").tags.clear()
+        self.assertEqual(create_demo_reports(), 13)
 
     def test_deleted_device(self):
         """A neighbor stays known by its name if its device is deleted from Nautobot."""
@@ -380,6 +431,52 @@ class NeighborApiTest(LldpTestCase):
         self.assertEqual([row["remote_host"] for row in response.json()["results"]], ["nyc-dc1-oob-switch"])
         self.assertEqual(self.client.get(url, {"device": "nyc-dc1-leaf-3"}).json()["count"], 3)
         self.assertIn(self.client.post(url, {}).status_code, (403, 405))
+
+    def test_change_permission_is_checked_with_a_lock(self):
+        """A report that appears just before the check cannot be replaced without permission to change it."""
+        self.add_permissions("nautobot_topology.add_neighborreport")
+        device = self.demo_device("lax-dc1-leaf-4")
+
+        def lock(pks):
+            self.assertEqual(set(pks), {device.pk})
+            self.assertTrue(connection.in_atomic_block)
+            NeighborReport.objects.create(device=device, source="Other")
+
+        with mock.patch("nautobot_topology.api.views.lock_devices", side_effect=lock):
+            self.assertHttpStatus(self.post(self.data("lax-dc1-leaf-4")), 403)
+
+    def test_hidden_matches(self):
+        """Lists and pages do not reveal matching devices and interfaces that the user may not view."""
+        self.report("nyc-dc1-leaf-1", ("Ethernet49", "NYC-DC1-SPINE-1", "Eth1/1"))
+        self.limit("device", name="nyc-dc1-leaf-1")
+        self.limit("interface", device__name="nyc-dc1-leaf-1")
+        row = DiscoveredNeighbor.objects.get(report__device__name="nyc-dc1-leaf-1")
+        hidden = self.demo_device("nyc-dc1-spine-1"), self.demo_interface("nyc-dc1-spine-1", "Ethernet1/1")
+        self.assertEqual((row.remote_device, row.remote_interface), hidden)
+
+        api = "/api/plugins/topology/discovered-neighbors/"
+        (found,) = self.client.get(api).json()["results"]
+        self.assertEqual((found["remote_device"], found["remote_interface"]), (None, None))
+        self.assertEqual(found["interface"]["id"], str(row.interface.pk))
+        self.assertEqual(found["remote_host"], "NYC-DC1-SPINE-1")
+        self.assertEqual(self.client.get("/api/plugins/topology/neighbor-reports/").json()["count"], 1)
+        # Without the queryset of the view, such as in an export, the serializer checks by itself.
+        request = RequestFactory().get("/")
+        request.user = self.user
+        data = DiscoveredNeighborSerializer(row, context={"request": request}).data
+        self.assertEqual((data["remote_device"], data["remote_interface"]), (None, None))
+        self.assertIsNotNone(data["interface"])
+
+        list_url = reverse("plugins:nautobot_topology:discoveredneighbor_list")
+        for url, headers in ((list_url, {"HX-Request": "true"}), (row.get_absolute_url(), {})):
+            response = self.client.get(url, headers=headers)
+            self.assertContains(response, "NYC-DC1-SPINE-1")
+            for obj in hidden:
+                self.assertNotContains(response, str(obj.pk))
+        # The interface is not a default column of the list, but it is on the page of the neighbor.
+        self.assertContains(response, str(row.interface.pk))
+        other = DiscoveredNeighbor.objects.filter(report__device__name="nyc-dc1-leaf-2").first()
+        self.assertHttpStatus(self.client.get(other.get_absolute_url()), 404)
 
     def test_pages(self):
         """The list and detail pages work and need permission."""
