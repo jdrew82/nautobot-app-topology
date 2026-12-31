@@ -330,7 +330,7 @@ class DiscoveredNeighborUIViewSet(ObjectDetailViewMixin, ObjectListViewMixin):  
     action_buttons = ()
 
     def get_queryset(self):
-        """Leave out what the user may not view."""
+        """Add what the neighbors match."""
         return with_viewable_matches(super().get_queryset(), self.request.user)
 
     object_detail_content = ObjectDetailContent(

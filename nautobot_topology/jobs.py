@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
+from django.db import DatabaseError
 from nautobot.apps.jobs import IntegerVar, Job, MultiObjectVar, register_jobs
 from nautobot.dcim.models import Device, Location
 from nautobot.extras.choices import SecretsGroupAccessTypeChoices, SecretsGroupSecretTypeChoices
@@ -149,7 +150,13 @@ class DiscoverNeighbors(Job):
                     failed += 1
                     self.logger.error("Could not read the neighbors: %s", error, extra={"object": device})
                     continue
-                report = save_report(device, neighbors, source="NAPALM")
+                try:
+                    report = save_report(device, neighbors, source="NAPALM")
+                except DatabaseError as error:
+                    # Such as a conflict with a report that another tool saves at the same time.
+                    failed += 1
+                    self.logger.error("Could not save the neighbors: %s", error, extra={"object": device})
+                    continue
                 count += 1
                 unknown = report.neighbors.filter(remote_device__isnull=True).count()
                 self.logger.info(

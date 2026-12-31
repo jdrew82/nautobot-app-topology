@@ -11,7 +11,9 @@ from django.http import QueryDict
 from django.urls import reverse
 from django.utils import timezone
 from nautobot.apps.models import BaseModel, PrimaryModel, extras_features
+from nautobot.core.models import BaseManager
 
+from nautobot_topology.querysets import DiscoveredNeighborQuerySet, NeighborReportQuerySet
 from nautobot_topology.utils import (
     CONF_IMAGE_DIR,
     DISPLAY_FLAGS,
@@ -213,6 +215,8 @@ class NeighborReport(BaseModel):
     collected = models.DateTimeField(default=timezone.now)
     source = models.CharField(max_length=100, blank=True, help_text="Where the report comes from")
 
+    objects = BaseManager.from_queryset(NeighborReportQuerySet)()
+
     natural_key_field_names = ["pk"]
 
     class Meta:
@@ -240,6 +244,8 @@ class DiscoveredNeighbor(BaseModel):
     remote_interface = models.ForeignKey(
         "dcim.Interface", on_delete=models.SET_NULL, related_name="+", null=True, blank=True
     )
+
+    objects = BaseManager.from_queryset(DiscoveredNeighborQuerySet)()
 
     natural_key_field_names = ["pk"]
 

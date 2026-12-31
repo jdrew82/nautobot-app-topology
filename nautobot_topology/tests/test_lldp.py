@@ -2,14 +2,16 @@
 
 # pylint: disable=too-many-ancestors
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from pathlib import Path
+from threading import Barrier
 from types import SimpleNamespace
 from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
-from django.db import connection
-from django.test import RequestFactory, override_settings
+from django.db import OperationalError, connection, transaction
+from django.test import RequestFactory, override_settings, skipUnlessDBFeature
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from nautobot.apps.testing import TransactionTestCase, create_job_result_and_run_job
@@ -43,7 +45,7 @@ from nautobot_topology.api.serializers import DiscoveredNeighborSerializer
 from nautobot_topology.graph.render import EDGE_STYLES
 from nautobot_topology.management.demo_lldp import create_demo_reports
 from nautobot_topology.models import DiscoveredNeighbor, NeighborReport
-from nautobot_topology.neighbors import Neighbor, find_devices, save_report
+from nautobot_topology.neighbors import Neighbor, find_devices, lock_devices, save_report
 from nautobot_topology.tests.base import TopologyTestCase, connect
 
 KINDS = {
@@ -237,6 +239,28 @@ class LldpTopologyTest(LldpTestCase):
         self.assertEqual(found["lldp confirmed"], [("nyc-dc1-leaf-2", "nyc-dc1-spine-1")])
         self.assertIn(("nyc-dc1-leaf-2", "nyc-dc1-spine-2"), found["lldp missing"])
 
+    def test_module_in_a_virtual_chassis(self):
+        """A neighbor on a module belongs to the member that has the module, not to the master that reports it."""
+        master, member = self.demo_device("nyc-dc1-leaf-1"), self.demo_device("nyc-dc1-leaf-2")
+        chassis = VirtualChassis.objects.create(name="stack")
+        for position, device in enumerate((master, member), start=1):
+            Device.objects.filter(pk=device.pk).update(virtual_chassis=chassis, vc_position=position)
+        VirtualChassis.objects.filter(pk=chassis.pk).update(master=master)
+        module_type = ModuleType.objects.create(manufacturer=Manufacturer.objects.first(), model="Line card")
+        module = Module.objects.create(
+            module_type=module_type,
+            parent_module_bay=ModuleBay.objects.create(name="Bay", position="1", parent_device=member),
+            status=Status.objects.get_for_model(Module).first(),
+        )
+        status = Status.objects.get_for_model(Interface).first()
+        Interface.objects.create(name="Ethernet2/7/1", module=module, status=status, type="other")
+        self.report("nyc-dc1-leaf-1", ("Ethernet2/7/1", "nyc-dc1-leaf-3", "Ethernet44"))
+        expected = [("nyc-dc1-leaf-2", "nyc-dc1-leaf-3")]
+        graph = self.lldp(name=["nyc-dc1-leaf-2", "nyc-dc1-leaf-3"])
+        self.assertEqual(self.by_kind(graph)["lldp undocumented"], expected)
+        graph = self.lldp(name="nyc-dc1-leaf-2", show_neighbors="on")
+        self.assertIn(expected[0], self.by_kind(graph)["lldp undocumented"])
+
     def test_hidden_devices(self):
         """Links to devices that the user may not view do not appear."""
         self.limit("device", location__name="NYC-DC1")
@@ -409,6 +433,8 @@ class NeighborApiTest(LldpTestCase):
         for data in ({"neighbors": []}, self.data(neighbors=[{"remote_host": "a"}]), {"device": self.data()["device"]}):
             with self.subTest(data=data):
                 self.assertHttpStatus(self.post(data), 400)
+        response = self.post([self.data(), self.data()])
+        self.assertContains(response, "only one report for each device", status_code=400)
 
     def test_permissions(self):
         """Sending a report takes permission to add it, to change an existing one, and to view the device."""
@@ -445,7 +471,7 @@ class NeighborApiTest(LldpTestCase):
         with mock.patch("nautobot_topology.api.views.lock_devices", side_effect=lock):
             self.assertHttpStatus(self.post(self.data("lax-dc1-leaf-4")), 403)
 
-    def test_hidden_matches(self):
+    def test_hidden_matches(self):  # pylint: disable=too-many-locals
         """Lists and pages do not reveal matching devices and interfaces that the user may not view."""
         self.report("nyc-dc1-leaf-1", ("Ethernet49", "NYC-DC1-SPINE-1", "Eth1/1"))
         self.limit("device", name="nyc-dc1-leaf-1")
@@ -460,7 +486,24 @@ class NeighborApiTest(LldpTestCase):
         self.assertEqual(found["interface"]["id"], str(row.interface.pk))
         self.assertEqual(found["remote_host"], "NYC-DC1-SPINE-1")
         self.assertEqual(self.client.get("/api/plugins/topology/neighbor-reports/").json()["count"], 1)
-        # Without the queryset of the view, such as in an export, the serializer checks by itself.
+        # Filters treat a hidden match like none.
+        for query, count in (
+            ({"in_nautobot": "true"}, 0),
+            ({"in_nautobot": "false"}, 1),
+            ({"remote_device": "nyc-dc1-spine-1"}, 0),
+            ({"q": "spine"}, 1),
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(self.client.get(api, query).json()["count"], count)
+        self.assertHttpStatus(self.client.get(api, {"remote_device__isnull": "true"}), 400)
+        # Nautobot's export job uses the models directly, and the serializer without a request.
+        exported = DiscoveredNeighbor.objects.all().restrict(self.user, "view")
+        self.assertEqual([found.pk for found in exported], [row.pk])
+        self.assertIsNone(
+            DiscoveredNeighborSerializer(exported, many=True, context={"request": None}).data[0]["remote_device"]
+        )
+        self.assertEqual(NeighborReport.objects.restrict(self.user, "view").count(), 1)
+        # Without the queryset of the view, the serializer checks by itself.
         request = RequestFactory().get("/")
         request.user = self.user
         data = DiscoveredNeighborSerializer(row, context={"request": request}).data
@@ -598,6 +641,33 @@ class DiscoverNeighborsTest(TransactionTestCase):
         """The job falls back to the method that every platform has."""
         self.run_job(driver=BriefConnection, devices=[str(self.spine.pk)])
         self.assertEqual(NeighborReport.objects.get().neighbors.get().remote_port, "Eth1/1")
+
+    def test_error_while_saving(self):
+        """The job goes on if it cannot save the neighbors of a device."""
+        with mock.patch.object(jobs, "save_report", side_effect=OperationalError("deadlock detected")):
+            result, _ = self.run_job()
+        self.assertEqual(result.result, "Read 0 devices, 2 failed")
+        self.assertTrue(JobLogEntry.objects.filter(job_result=result, message__contains="deadlock").exists())
+
+    @skipUnlessDBFeature("has_select_for_no_key_update")
+    def test_devices_that_report_each_other(self):
+        """Two devices can report each other at the same time."""
+        barrier = Barrier(2)
+
+        def report(device, neighbor):
+            try:
+                with transaction.atomic():
+                    lock_devices([device.pk])
+                    barrier.wait(10)
+                    save_report(device, [Neighbor("Ethernet1", neighbor.name)])
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(2) as executor:
+            pairs = (self.spine, self.broken), (self.broken, self.spine)
+            for future in [executor.submit(report, *pair) for pair in pairs]:
+                future.result()
+        self.assertEqual(DiscoveredNeighbor.objects.filter(remote_device__isnull=False).count(), 2)
 
     def test_nothing_read(self):
         """The job fails if it could not read any device."""

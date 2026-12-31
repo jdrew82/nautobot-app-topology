@@ -8,6 +8,7 @@ from django.utils.timezone import localtime
 from nautobot.dcim.models import CablePath, Device, Interface
 
 from nautobot_topology.graph.base import Edge, Endpoint, NodeRef
+from nautobot_topology.graph.cabling import modules_in
 from nautobot_topology.graph.providers import LogicalConnectionProvider
 from nautobot_topology.models import DiscoveredNeighbor, NeighborReport
 
@@ -22,22 +23,37 @@ class LldpProvider(LogicalConnectionProvider):
     flag = "show_lldp"
 
     def reported(self):
-        """Return the neighbors that the selected devices see, and by which devices they are seen."""
+        """Return the neighbors that the selected devices see, and by which devices they are seen.
+
+        Each gets the attribute `local_device`, the device that it is connected to.
+        """
         devices = self.context.devices
-        return list(
+        rows = list(
             self.context.viewable(DiscoveredNeighbor)
             .filter(
-                Q(report__device__in=devices) | Q(interface__device__in=devices) | Q(remote_device__in=devices),
+                Q(report__device__in=devices)
+                | Q(interface__device__in=devices)
+                | Q(interface__module__in=modules_in(devices))
+                | Q(remote_device__in=devices),
                 report__in=self.context.viewable(NeighborReport),
             )
             .select_related("interface", "report")
             .order_by("pk")
         )
+        # The master of a virtual chassis reports the neighbors of all members, also those on their modules.
+        reporting = {row.report.device_id for row in rows}
+        members = Device.objects.filter(virtual_chassis__master__in=reporting).values_list("pk", flat=True)
+        modules = modules_in({*reporting, *members})
+        for row in rows:
+            port = row.interface
+            owner = port and (port.device_id or modules.get(port.module_id))
+            row.local_device = owner or row.report.device_id
+        return rows
 
     def neighbors(self):
         """Return the devices at the other end of the links that LLDP found or that Nautobot documents."""
         return super().neighbors() | {
-            pk for row in self.reported() for pk in (local_device(row), row.remote_device_id) if pk
+            pk for row in self.reported() for pk in (row.local_device, row.remote_device_id) if pk
         }
 
     def collect(self, graph):
@@ -79,7 +95,7 @@ class LldpProvider(LogicalConnectionProvider):
             details = [("Last Checked", timestamp(max(dates, default=None)))]
             if rows:
                 kind = "lldp confirmed"
-                both = len({local_device(row) for row in rows}) > 1
+                both = len({row.local_device for row in rows}) > 1
                 details.insert(0, ("Reported By", "Both ends" if both else "One end"))
                 if not is_active:
                     details.append(("Note", "The status of a cable is not Connected"))
@@ -95,7 +111,7 @@ class LldpProvider(LogicalConnectionProvider):
         drawn, covered = set(), set()
         # Start with the links whose ports are both known, to recognize them when the other end reports less.
         for row in sorted(rows, key=lambda row: not (row.interface_id and row.remote_interface_id)):
-            if not {local_device(row), row.remote_device_id} <= self.context.devices:
+            if not {row.local_device, row.remote_device_id} <= self.context.devices:
                 continue
             local, remote = links.local_end(row), links.remote_end(row)
             pair = frozenset((local, remote))
@@ -111,7 +127,7 @@ class LldpProvider(LogicalConnectionProvider):
         """Add the neighbors of the selected devices that are not in Nautobot, once for each host."""
         hosts = {}
         for row in rows:
-            if row.remote_device_id or local_device(row) not in self.context.selected:
+            if row.remote_device_id or row.local_device not in self.context.selected:
                 continue
             key = (row.remote_host or row.remote_chassis_id or str(row.pk)).lower()
             node = hosts.setdefault(key, NodeRef(DiscoveredNeighbor, row.pk))
@@ -167,14 +183,14 @@ class _DocumentedLinks:
             pair = frozenset((local, remote))
             return [pair] if pair in self.active else []
         # One of the ports has a name that Nautobot does not know. Compare with the device instead.
-        known, device = (local, row.remote_device_id) if local else (remote, local_device(row))
+        known, device = (local, row.remote_device_id) if local else (remote, row.local_device)
         if known is None or device is None:
             return []
         return [frozenset((known, peer)) for peer in self.peers.get(known, ()) if self.devices.get(peer) == device]
 
     def local_end(self, row):
         """Return the end of a link at the device that reported it."""
-        return self._end(row.interface_id, local_device(row), row.local_port)
+        return self._end(row.interface_id, row.local_device, row.local_port)
 
     def remote_end(self, row):
         """Return the end of a link at the neighbor."""
@@ -185,11 +201,6 @@ class _DocumentedLinks:
             return self.interfaces[interface]
         # Leave out the name of an interface that the user may not view.
         return Endpoint(NodeRef(Device, device), "" if interface else name)
-
-
-def local_device(row):
-    """Return the device that a neighbor is connected to, which can be a member of a virtual chassis."""
-    return getattr(row.interface, "device_id", None) or row.report.device_id
 
 
 def timestamp(value):

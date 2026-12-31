@@ -13,7 +13,7 @@ from nautobot.dcim.models import Device
 from nautobot.extras.api.views import NautobotModelViewSet
 from nautobot.extras.models import Role
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet, ViewSet
@@ -60,7 +60,7 @@ class DiscoveredNeighborViewSet(ReadOnlyModelViewSet):  # pylint: disable=too-ma
     filterset_class = DiscoveredNeighborFilterSet
 
     def get_queryset(self):
-        """Leave out what the user may not view."""
+        """Add what the neighbors match."""
         return with_viewable_matches(super().get_queryset(), self.request.user)
 
 
@@ -72,16 +72,14 @@ class NeighborReportViewSet(ModelViewSet):  # pylint: disable=too-many-ancestors
     filterset_class = NeighborReportFilterSet
     http_method_names = ["get", "post", "delete", "head", "options"]
 
-    def get_queryset(self):
-        """Leave out the reports of devices that the user may not view."""
-        return super().get_queryset().filter(device__in=Device.objects.restrict(self.request.user, "view"))
-
     @transaction.atomic
     def perform_create(self, serializer):
         """Require permission to view the device of the report, and to change a report that it replaces."""
         reports = serializer.validated_data
         reports = reports if isinstance(reports, list) else [reports]
         devices = {report["device"].pk for report in reports}
+        if len(devices) != len(reports):
+            raise ValidationError("A request can contain only one report for each device.")
         # Another report must not appear between the check and the change.
         lock_devices(devices)
         viewable = Device.objects.restrict(self.request.user, "view").filter(pk__in=devices)

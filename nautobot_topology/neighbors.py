@@ -4,7 +4,7 @@ import ipaddress
 import re
 from dataclasses import dataclass
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Prefetch, Q
 from django.db.models.functions import Lower
 from django.utils import timezone
@@ -30,14 +30,13 @@ class Neighbor:
 
 
 def with_viewable_matches(neighbors, user):
-    """Leave out neighbors of devices that the user may not view, and add what they match as far as the user may view it.
+    """Add what the neighbors match, as far as the user may view it.
 
     Each neighbor gets the attributes `viewable_interface`, `viewable_remote_device` and `viewable_remote_interface`.
     """
     devices, interfaces = Device.objects.restrict(user, "view"), Interface.objects.restrict(user, "view")
     # Nautobot's views can apply this twice, but a queryset cannot have the same attributes twice.
-    neighbors = neighbors.filter(report__device__in=devices).prefetch_related(None)
-    return neighbors.prefetch_related(
+    return neighbors.prefetch_related(None).prefetch_related(
         Prefetch("interface", queryset=interfaces, to_attr="viewable_interface"),
         Prefetch("remote_device", queryset=devices, to_attr="viewable_remote_device"),
         Prefetch("remote_interface", queryset=interfaces, to_attr="viewable_remote_interface"),
@@ -46,8 +45,11 @@ def with_viewable_matches(neighbors, user):
 
 def lock_devices(pks):
     """Wait for other reports of the devices to be saved. Holds the locks until the end of the transaction."""
-    # The same order everywhere prevents deadlocks.
-    list(Device.objects.select_for_update().filter(pk__in=pks).order_by("pk").values_list("pk", flat=True))
+    # Saving a neighbor makes the database lock the device that it matches. The weaker lock allows that, or else two
+    # devices that report each other at the same time would cause a deadlock. MySQL does not have it.
+    weaker = connection.features.has_select_for_no_key_update
+    # The same order everywhere prevents deadlocks between requests with several reports.
+    list(Device.objects.select_for_update(no_key=weaker).filter(pk__in=pks).order_by("pk").values_list("pk", flat=True))
 
 
 @transaction.atomic
