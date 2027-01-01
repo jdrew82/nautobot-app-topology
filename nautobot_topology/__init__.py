@@ -15,7 +15,7 @@ class NautobotTopologyConfig(NautobotAppConfig):
     description = "A Nautobot App for rendering network topologies."
     version = __version__
     author = "Justin Drew"
-    author_email = "info@networktocode.com"
+    author_email = "2396364+jdrew82@users.noreply.github.com"
     base_url = "topology"
     required_settings = []
     default_settings = {
@@ -24,6 +24,7 @@ class NautobotTopologyConfig(NautobotAppConfig):
     }
     caching_config = {}
     searchable_models = ["topologyview"]
+    docs_view_name = "plugins:nautobot_topology:docs"
 
 
 config = NautobotTopologyConfig  # pylint:disable=invalid-name

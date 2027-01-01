@@ -1,10 +1,11 @@
 # Upgrading the App
 
-Here you will find any steps necessary to upgrade the App in your Nautobot environment.
+Read the [release notes](release_notes/index.md) first. Then upgrade the package, update the database, and restart Nautobot:
 
-## Upgrade Guide
+```shell
+pip install --upgrade nautobot-topology
+nautobot-server post_upgrade
+sudo systemctl restart nautobot nautobot-worker nautobot-scheduler
+```
 
-!!! warning "Developer Note - Remove Me!"
-    Add more detailed steps on how the app is upgraded in an existing Nautobot setup and any version specifics (such as upgrading between major versions with breaking changes).
-
-When a new release comes out it may be necessary to run a migration of the database to account for any changes in the data models used by this app. Execute the command `nautobot-server post-upgrade` within the runtime environment of your Nautobot installation after updating the `nautobot-app-topology` package via `pip`.
+To get a certain beta release, name its version, such as `nautobot-topology==1.0.0b2`. Avoid `--pre`, which also allows beta releases of Nautobot itself.

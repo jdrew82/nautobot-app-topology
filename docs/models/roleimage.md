@@ -1,7 +1,7 @@
 # Role Image
 
-!!! warning "Developer Note - Remove Me!"
-    Provide a summary of this model and how it is to be used. Then provide a list of the fields, field_type and field_description.
+A role image sets the icon of a device role, or of a type of object such as circuits or power panels. Role images are edited under **Topology > Images**.
 
-- `name` (string): Unique identifier for the role image.
-- `description`: (string): Description for the role image.
+- `image` (string): Path of the icon within the static files of Nautobot.
+- `content_type` (foreign key): The role model, or the type of object that the icon is for.
+- `object_id` (UUID, optional): The role. Empty if the icon is for a type of object.

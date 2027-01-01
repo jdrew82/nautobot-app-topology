@@ -2,8 +2,6 @@
 
 This document describes common use-cases and scenarios for this App.
 
-## General Usage
-
 ## Use-cases and common workflows
 
 ### Working with the Diagram
@@ -32,6 +30,8 @@ Power feeds connect panels through their **destination panel**. A UPS can be a p
 
 The **Show BGP Sessions** layer draws the peerings of the [BGP Models app](https://docs.nautobot.com/projects/bgp-models/en/latest/). The option only appears if that app is installed and enabled.
 
+![Cables and BGP sessions](../images/topology-bgp.png)
+
 | Line | Meaning |
 | ---- | ------- |
 | Purple dashes | eBGP session, or one whose type is unknown because the user may not view the AS numbers |
@@ -48,14 +48,11 @@ Users need permission to view peerings, peer endpoints, BGP routing instances an
 
 `nautobot-server populate_topology_demo` creates BGP sessions if the BGP Models app is installed. Use `--no-bgp` to leave them out.
 
-## Screenshots
-
-!!! warning "Developer Note - Remove Me!"
-    Ideally captures every view exposed by the App. Should include a relevant dataset.
-
 ### Comparing Cables with LLDP
 
 **Compare with LLDP** shows where the documentation and the network disagree. It compares the connections in Nautobot with the LLDP neighbors that the devices report.
+
+![Comparison of cables with LLDP neighbors](../images/topology-lldp.png)
 
 | Line | Meaning |
 | ---- | ------- |
@@ -79,6 +76,9 @@ Some differences are expected:
 Host names match device names with or without their domain, and interface names may be abbreviated. A name that fits several devices matches none of them.
 
 #### Reading Neighbors from Devices
+
+!!! warning
+    This job is experimental. It has not been tried on real devices yet.
 
 An administrator has to enable the job **Discover LLDP Neighbors** first. It reads devices over [NAPALM](https://napalm.readthedocs.io/) and changes nothing on them. Run it by hand or on a schedule. It needs:
 

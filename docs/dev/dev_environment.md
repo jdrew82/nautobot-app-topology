@@ -246,7 +246,7 @@ Running docker-compose command "ps --services --filter status=running"
 Running docker-compose command "exec nautobot nautobot-server createsuperuser --username admin"
 Error: That username is already taken.
 Username: ntc
-Email address: ntc@networktocode.com
+Email address: ntc@example.com
 Password:
 Password (again):
 Superuser created successfully.

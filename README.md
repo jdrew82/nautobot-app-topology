@@ -1,66 +1,65 @@
 # Nautobot Topology
 
-<!--
-Developer Note - Remove Me!
-
-The README will have certain links/images broken until the PR is merged into `develop`. Update the GitHub links with whichever branch you're using (main etc.) if different.
-
-The logo of the project is a placeholder (docs/images/icon-nautobot-topology.png) - please replace it with your app icon, making sure it's at least 200x200px and has a transparent background!
-
-To avoid extra work and temporary links, make sure that publishing docs (or merging a PR) is done at the same time as setting up the docs site on RTD, then test everything.
--->
-
 <p align="center">
   <img src="https://raw.githubusercontent.com/jdrew82/nautobot-app-topology/develop/docs/images/icon-nautobot-topology.png" class="logo" height="200px">
   <br>
-  <a href="https://github.com/jdrew82/nautobot-app-topology/actions"><img src="https://github.com/jdrew82/nautobot-app-topology/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="https://docs.nautobot.com/projects/topology/en/latest"><img src="https://readthedocs.org/projects/nautobot-app-topology/badge/"></a>
+  <a href="https://github.com/jdrew82/nautobot-app-topology/actions"><img src="https://github.com/jdrew82/nautobot-app-topology/actions/workflows/ci.yml/badge.svg?branch=develop"></a>
   <a href="https://pypi.org/project/nautobot-topology/"><img src="https://img.shields.io/pypi/v/nautobot-topology"></a>
-  <a href="https://pypi.org/project/nautobot-topology/"><img src="https://img.shields.io/pypi/dm/nautobot-topology"></a>
   <br>
-  An <a href="https://www.networktocode.com/nautobot/apps/">App</a> for <a href="https://nautobot.com/">Nautobot</a>.
+  A community App for <a href="https://nautobot.com/">Nautobot</a>.
 </p>
 
 ## Overview
 
-> Developer Note: Add a long (2-3 paragraphs) description of what the App does, what problems it solves, what functionality it adds to Nautobot, what external systems it works with etc.
+Nautobot Topology draws interactive network diagrams from the data that is already in Nautobot. Filter the devices, choose the layers, and arrange the result. Nothing has to be drawn by hand, and the diagram follows your documentation.
+
+It can show:
+
+- Cables, logical connections through patch panels, and circuits.
+- Power from the utility to the device, over power panels, UPSs and PDUs.
+- BGP sessions, if the [BGP Models app](https://docs.nautobot.com/projects/bgp-models/en/latest/) is installed.
+- A comparison of the documented links with the LLDP neighbors that the devices report.
+
+Filters, layers and node positions can be stored as saved views. Diagrams can be downloaded as PNG or for draw.io, and the REST API returns them as JSON. Users see only what their Nautobot permissions allow.
+
+> **Note:** This is a beta release. The job that reads LLDP neighbors is experimental, because it has not been tried on real devices yet.
 
 ### Screenshots
 
-> Developer Note: Add any representative screenshots of the App in action. These images should also be added to the `docs/user/app_use_cases.md` section.
+Documented links compared with LLDP. One cable was not seen, and two links are missing from Nautobot:
 
-> Developer Note: Place the files in the `docs/images/` folder and link them using only full URLs from GitHub, for example: `![Overview](https://raw.githubusercontent.com/jdrew82/nautobot-app-topology/develop/docs/images/plugin-overview.png)`. This absolute static linking is required to ensure the README renders properly in GitHub, the docs site, and any other external sites like PyPI.
+![Comparison of cables with LLDP neighbors](https://raw.githubusercontent.com/jdrew82/nautobot-app-topology/develop/docs/images/topology-lldp.png)
 
-More screenshots can be found in the [Using the App](https://docs.nautobot.com/projects/topology/en/latest/user/app_use_cases/) page in the documentation. Here's a quick overview of some of the plugin's added functionality:
+Cables and BGP sessions:
 
-![](https://raw.githubusercontent.com/jdrew82/nautobot-app-topology/develop/docs/images/placeholder.png)
+![Cables and BGP sessions](https://raw.githubusercontent.com/jdrew82/nautobot-app-topology/develop/docs/images/topology-bgp.png)
 
-## Try it out!
+## Requirements
 
-> Developer Note: Only keep this section if appropriate. Update link to correct sandbox.
+- Nautobot 3.0.0 or later, but not 4.0.
+- PostgreSQL or MySQL.
 
-This App is installed in the Nautobot Community Sandbox found over at [demo.nautobot.com](https://demo.nautobot.com/)!
+## Installation
 
-> For a full list of all the available always-on sandbox environments, head over to the main page on [networktocode.com](https://www.networktocode.com/nautobot/sandbox-environments/).
+```shell
+pip install nautobot-topology
+```
+
+Add `"nautobot_topology"` to `PLUGINS` in `nautobot_config.py`, run `nautobot-server post_upgrade`, and restart Nautobot. The [installation guide](https://github.com/jdrew82/nautobot-app-topology/blob/develop/docs/admin/install.md) has the details.
 
 ## Documentation
 
-Full documentation for this App can be found over on the [Nautobot Docs](https://docs.nautobot.com) website:
+- [Getting Started](https://github.com/jdrew82/nautobot-app-topology/blob/develop/docs/user/app_getting_started.md)
+- [Using the App](https://github.com/jdrew82/nautobot-app-topology/blob/develop/docs/user/app_use_cases.md)
+- [Install and Configure](https://github.com/jdrew82/nautobot-app-topology/blob/develop/docs/admin/install.md)
+- [REST API](https://github.com/jdrew82/nautobot-app-topology/blob/develop/docs/user/external_interactions.md)
+- [Extending the App](https://github.com/jdrew82/nautobot-app-topology/blob/develop/docs/dev/extending.md)
+- [Frequently Asked Questions](https://github.com/jdrew82/nautobot-app-topology/blob/develop/docs/user/faq.md)
 
-- [User Guide](https://docs.nautobot.com/projects/topology/en/latest/user/app_overview/) - Overview, Using the App, Getting Started.
-- [Administrator Guide](https://docs.nautobot.com/projects/topology/en/latest/admin/install/) - How to Install, Configure, Upgrade, or Uninstall the App.
-- [Developer Guide](https://docs.nautobot.com/projects/topology/en/latest/dev/contributing/) - Extending the App, Code Reference, Contribution Guide.
-- [Release Notes / Changelog](https://docs.nautobot.com/projects/topology/en/latest/admin/release_notes/).
-- [Frequently Asked Questions](https://docs.nautobot.com/projects/topology/en/latest/user/faq/).
+## Questions and Contributions
 
-### Contributing to the Documentation
+Please open an [issue](https://github.com/jdrew82/nautobot-app-topology/issues) for questions, bugs and ideas. Pull requests are welcome, see the [contribution guide](https://github.com/jdrew82/nautobot-app-topology/blob/develop/docs/dev/contributing.md).
 
-You can find all the Markdown source for the App documentation under the [`docs`](https://github.com/jdrew82/nautobot-app-topology/tree/develop/docs) folder in this repository. For simple edits, a Markdown capable editor is sufficient: clone the repository and edit away.
+## Credits
 
-If you need to view the fully-generated documentation site, you can build it with [MkDocs](https://www.mkdocs.org/). A container hosting the documentation can be started using the `invoke` commands (details in the [Development Environment Guide](https://docs.nautobot.com/projects/topology/en/latest/dev/dev_environment/#docker-development-environment)) on [http://localhost:8001](http://localhost:8001). Using this container, as your changes to the documentation are saved, they will be automatically rebuilt and any pages currently being viewed will be reloaded in your browser.
-
-Any PRs with fixes or improvements are very welcome!
-
-## Questions
-
-For any questions or comments, please check the [FAQ](https://docs.nautobot.com/projects/topology/en/latest/user/faq/) first. Feel free to also swing by the [Network to Code Slack](https://networktocode.slack.com/) (channel `#nautobot`), sign up [here](http://slack.networktocode.com/) if you don't have an account.
+This App started as a fork of [netbox-topology-views](https://github.com/netbox-community/netbox-topology-views) by Mattijs Vanhaverbeke and its contributors. It is a personal project of Justin Drew and is not an official product of Network to Code.

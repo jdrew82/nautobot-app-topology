@@ -2,12 +2,9 @@
 
 Here you will find detailed instructions on how to **install** and **configure** the App within your Nautobot environment.
 
-!!! warning "Developer Note - Remove Me!"
-    Detailed instructions on installing the App. You will need to update this section based on any additional dependencies or prerequisites.
-
 ## Prerequisites
 
-- The app is compatible with Nautobot 3.0.0 and higher.
+- The app is compatible with Nautobot 3.0.0 and higher, but not with 4.0.
 - Databases supported: PostgreSQL, MySQL
 - Optional: [BGP Models](https://docs.nautobot.com/projects/bgp-models/en/latest/) 3.0.0 and higher, for the layer with BGP sessions
 - Optional: NAPALM (`pip install nautobot[napalm]`), for the job that reads LLDP neighbors
@@ -17,8 +14,7 @@ Here you will find detailed instructions on how to **install** and **configure**
 
 ### Access Requirements
 
-!!! warning "Developer Note - Remove Me!"
-    What external systems (if any) it needs access to in order to work.
+The diagram needs no access to other systems. Only the job **Discover LLDP Neighbors** does: the Nautobot workers have to reach the devices over the protocol of their NAPALM driver.
 
 ## Install Guide
 
@@ -46,11 +42,11 @@ Once installed, the app needs to be enabled in your Nautobot configuration. The 
 # In your nautobot_config.py
 PLUGINS = ["nautobot_topology"]
 
-# PLUGINS_CONFIG = {
-#   "nautobot_topology": {
-#     ADD YOUR SETTINGS HERE
-#   }
-# }
+PLUGINS_CONFIG = {
+    "nautobot_topology": {
+        "allow_coordinates_saving": True,
+    },
+}
 ```
 
 Once the Nautobot configuration is updated, run the Post Upgrade command (`nautobot-server post_upgrade`) to run migrations and clear any cache:
@@ -71,13 +67,11 @@ sudo systemctl restart nautobot nautobot-worker nautobot-scheduler
 
 ## App Configuration
 
-!!! warning "Developer Note - Remove Me!"
-    Any configuration required to get the App set up. Edit the table below as per the examples provided.
-
 The app behavior can be controlled with the following list of settings:
 
-| Key     | Example | Default | Description                          |
-| ------- | ------ | -------- | ------------------------------------- |
-| `enable_backup` | `True` | `True` | A boolean to represent whether or not to run backup configurations within the app. |
-| `platform_slug_map` | `{"cisco_wlc": "cisco_aireos"}` | `None` | A dictionary in which the key is the platform slug and the value is what netutils uses in any "network_os" parameter. |
-| `per_feature_bar_width` | `0.15` | `0.15` | The width of the table bar within the overview report |
+| Key | Example | Default | Description |
+| --- | ------- | ------- | ----------- |
+| `allow_coordinates_saving` | `True` | `False` | Lets users with permission save the positions of nodes that they move. |
+| `always_save_coordinates` | `True` | `False` | Saves the position of every node that is moved, without the **Save Coordinates** option. It needs `allow_coordinates_saving` as well. |
+
+To read LLDP neighbors from devices, see [Reading Neighbors from Devices](../user/app_use_cases.md#reading-neighbors-from-devices).

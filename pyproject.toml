@@ -1,17 +1,17 @@
 [tool.poetry]
 name = "nautobot-topology"
-version = "0.1.0"
+version = "1.0.0b0"
 description = "Nautobot App that draws network topology diagrams"
-authors = ["Justin Drew <info@networktocode.com>"]
+authors = ["Justin Drew <2396364+jdrew82@users.noreply.github.com>"]
 license = "Apache-2.0"
 readme = "README.md"
 homepage = "https://github.com/jdrew82/nautobot-app-topology"
 repository = "https://github.com/jdrew82/nautobot-app-topology"
-documentation = "https://docs.nautobot.com/projects/topology/en/latest/"
+documentation = "https://github.com/jdrew82/nautobot-app-topology/tree/develop/docs"
 keywords = ["nautobot", "nautobot-app", "nautobot-plugin"]
 classifiers = [
     "Intended Audience :: Developers",
-    "Development Status :: 5 - Production/Stable",
+    "Development Status :: 4 - Beta",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",

@@ -2,7 +2,7 @@
     "cookiecutter": {
         "codeowner_github_usernames": "@jdrew82",
         "full_name": "Justin Drew",
-        "email": "info@networktocode.com",
+        "email": "2396364+jdrew82@users.noreply.github.com",
         "github_org": "jdrew82",
         "plugin_name": "nautobot_topology",
         "verbose_name": "Nautobot Topology",
@@ -17,7 +17,7 @@
         "model_class_name": "RoleImage",
         "open_source_license": "Apache-2.0",
         "docs_base_url": "https://docs.nautobot.com",
-        "docs_app_url": "https://docs.nautobot.com/projects/topology/en/latest",
+        "docs_app_url": "https://github.com/jdrew82/nautobot-app-topology/tree/develop/docs",
         "_template": "nautobot-app",
         "_output_dir": "/Users/justin.drew/Projects/cookiecutter-nautobot-app/outputs",
         "_repo_dir": "nautobot-app"

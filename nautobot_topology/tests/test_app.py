@@ -5,6 +5,7 @@ from io import StringIO
 
 from django.apps import apps
 from django.core.management import call_command
+from django.urls import reverse
 from nautobot.dcim.models import Cable, Device, PowerFeed, PowerPanel, Rack
 
 from nautobot_topology.tests.base import TopologyTestCase
@@ -20,6 +21,12 @@ class AppTest(TopologyTestCase):
         config = apps.get_app_config("nautobot_topology")
         self.assertEqual(config.base_url, "topology")
         self.assertEqual(config.version, metadata.version("nautobot-topology"))
+
+    def test_docs_link(self):
+        """The documentation that is part of the package opens from the page of the app."""
+        config = apps.get_app_config("nautobot_topology")
+        response = self.client.get(reverse(config.docs_view_name))
+        self.assertRedirects(response, "/static/nautobot_topology/docs/index.html", fetch_redirect_response=False)
 
     def test_flush_demo_data(self):
         """The demo command removes what it created."""

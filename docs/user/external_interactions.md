@@ -1,17 +1,19 @@
 # External Interactions
 
-This document describes external dependencies and prerequisites for this App to operate, including system requirements, API endpoints, interconnection or integrations to other applications or services, and similar topics.
-
-!!! warning "Developer Note - Remove Me!"
-    Optional page, remove if not applicable.
+This document describes how the App exchanges data with other systems.
 
 ## External System Integrations
 
-### From the App to Other Systems
-
-### From Other Systems to the App
+- The job **Discover LLDP Neighbors** reads devices over NAPALM. See [Reading Neighbors from Devices](app_use_cases.md#reading-neighbors-from-devices).
+- Other tools can send LLDP neighbors to the REST API.
 
 ## Nautobot REST API endpoints
+
+### Topology
+
+`/api/plugins/topology/topology-data/` returns a topology as JSON. It takes the same filters and options as the topology page, such as `?location=NYC-DC1&show_cables=on`.
+
+`/api/plugins/topology/views/` manages saved views.
 
 ### LLDP Neighbors
 

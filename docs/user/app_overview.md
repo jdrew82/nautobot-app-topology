@@ -1,32 +1,35 @@
 # App Overview
 
-This document provides an overview of the App including critical information and important considerations when applying it to your Nautobot environment.
+This document provides an overview of the App.
 
 !!! note
     Throughout this documentation, the terms "app" and "plugin" will be used interchangeably.
 
 ## Description
 
-![Main Page](../media/ss_main_page_light.png#only-light)
-![Main Page](../media/ss_main_page_dark.png#only-dark)
+Nautobot Topology draws interactive diagrams of the devices in Nautobot and of what connects them: cables, circuits, power, BGP sessions and LLDP neighbors.
+
+![Cables and BGP sessions](../images/topology-bgp.png)
 
 ## Audience (User Personas) - Who should use this App?
 
-!!! warning "Developer Note - Remove Me!"
-    Who is this meant for/ who is the common user of this app?
+- Network engineers who want a diagram of a location, role or tenant without drawing it.
+- Teams that want to find out where their documentation differs from the network.
+- Data center staff who trace the power of a device back to its source.
 
 ## Authors and Maintainers
 
-!!! warning "Developer Note - Remove Me!"
-    Add the team and/or the main individuals maintaining this project. Include historical maintainers as well.
+- Justin Drew (@jdrew82)
+
+The App started as a fork of [netbox-topology-views](https://github.com/netbox-community/netbox-topology-views) by Mattijs Vanhaverbeke and its contributors.
 
 ## Nautobot Features Used
 
-!!! warning "Developer Note - Remove Me!"
-    What is shown today in the Installed Apps page in Nautobot. What parts of Nautobot does it interact with, what does it add etc. ?
+- The menu **Topology**, with the diagram, saved views, discovered neighbors, images and individual options.
+- REST API endpoints, see [External Interactions](external_interactions.md).
+- Global search for saved views.
 
 ### Extras
 
-!!! warning "Developer Note - Remove Me!"
-    Custom Fields - things like which CFs are created by this app?
-    Jobs - are jobs, if so, which ones, installed by this app?
+- Jobs: **Discover LLDP Neighbors**, which is disabled until an administrator enables it.
+- The App does not create custom fields, relationships or statuses.

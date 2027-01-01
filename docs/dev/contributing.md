@@ -66,7 +66,7 @@ Testing standards include the following expectations:
 
 ### Backporting to Older Releases
 
-If you are backporting any fixes to a prior major or minor version of this app, please open an issue, comment on an existing issue, or post in the [Network to Code Slack](https://networktocode.slack.com/) (channel `#nautobot`).
+If you are backporting any fixes to a prior major or minor version of this app, please open an issue or comment on an existing one.
 
 We will create a `release-X.Y` branch for you to open your PR against and cut a new release once the PR is successfully merged.
 
