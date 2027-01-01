@@ -7,7 +7,7 @@ from nautobot.dcim.models import Device, PowerFeed, PowerPanel
 
 from nautobot_topology.graph.optional import HAS_BGP_MODELS, AutonomousSystem
 from nautobot_topology.graph.service import node_id
-from nautobot_topology.models import RoleImage
+from nautobot_topology.models import DiscoveredNeighbor, RoleImage
 from nautobot_topology.utils import CONF_IMAGE_DIR, LinePattern, find_image_in_dir, find_image_url, get_model_slug
 
 EDGE_TITLES = {
@@ -15,6 +15,11 @@ EDGE_TITLES = {
     "cable": "Cable",
     "ebgp": "eBGP Session",
     "ibgp": "iBGP Session",
+    "lldp confirmed": "Confirmed Link",
+    "lldp missing": "Documented Link, Not Seen by LLDP",
+    "lldp unchecked": "Documented Link, Not Checked",
+    "lldp undocumented": "Undocumented Link, Seen by LLDP",
+    "lldp unknown": "Link to a Device That Is Not in Nautobot",
     "logical": "Interface Connection",
     "power": "Power Feed",
     "power cable": "Power Cable",
@@ -25,6 +30,11 @@ EDGE_STYLES = {
     "circuit": {"dashes": True},
     "ebgp": {"dashes": LinePattern.bgp, "width": 2, "color": "#8e24aa"},
     "ibgp": {"dashes": LinePattern.bgp, "width": 2, "color": "#00897b"},
+    "lldp confirmed": {"width": 3, "color": "#43a047"},
+    "lldp missing": {"dashes": LinePattern.lldp_missing, "width": 3, "color": "#e53935"},
+    "lldp unchecked": {"width": 1, "color": "#9e9e9e"},
+    "lldp undocumented": {"dashes": LinePattern.lldp_undocumented, "width": 3, "color": "#fb8c00"},
+    "lldp unknown": {"dashes": LinePattern.lldp_undocumented, "width": 3, "color": "#fb8c00"},
     "logical": {"dashes": LinePattern.logical, "width": 3, "color": "#f1c232"},
     "power": {"dashes": LinePattern.power, "arrows": "to"},
     "power cable": {"arrows": "to"},
@@ -55,6 +65,8 @@ def _label(obj):
         return obj.cid
     if HAS_BGP_MODELS and isinstance(obj, AutonomousSystem):
         return str(obj)
+    if isinstance(obj, DiscoveredNeighbor):
+        return str(obj)
     if isinstance(obj, Device) and not obj.name:
         return str(obj.device_type)
     return obj.name
@@ -66,6 +78,8 @@ def _details(obj):
         return [("Provider", obj.provider.name), ("Type", obj.circuit_type.name)]
     if HAS_BGP_MODELS and isinstance(obj, AutonomousSystem):
         return [("Provider", obj.provider.name if obj.provider else None), ("Description", obj.description)]
+    if isinstance(obj, DiscoveredNeighbor):
+        return [("Source", "LLDP, not in Nautobot"), ("Chassis ID", obj.remote_chassis_id)]
     if isinstance(obj, PowerPanel):
         return [
             ("Location", obj.location.name),
@@ -152,7 +166,7 @@ def _edge(number, edge, nodes):
 
 def _custom_field_position(obj):
     """Return the position from the deprecated "coordinates" custom field, if it has one."""
-    value = obj.custom_field_data.get("coordinates")
+    value = getattr(obj, "custom_field_data", {}).get("coordinates")
     if not value or ";" not in value:
         return None
     x, y = value.split(";")[:2]

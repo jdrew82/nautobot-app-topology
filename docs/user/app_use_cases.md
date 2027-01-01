@@ -50,3 +50,43 @@ Users need permission to view peerings, peer endpoints, BGP routing instances an
 
 !!! warning "Developer Note - Remove Me!"
     Ideally captures every view exposed by the App. Should include a relevant dataset.
+
+### Comparing Cables with LLDP
+
+**Compare with LLDP** shows where the documentation and the network disagree. It compares the connections in Nautobot with the LLDP neighbors that the devices report.
+
+| Line | Meaning |
+| ---- | ------- |
+| Green | Confirmed: documented, and seen by at least one end |
+| Red dashes | Documented, but not seen. At least one end was read |
+| Orange dashes and dots | Seen, but not documented |
+| Gray | Documented, but neither end was read, or the user may not view all neighbors of the ends |
+
+The comparison follows a connection from interface to interface, through patch panels. For the links that it draws, it replaces the cable and logical connection layers. Double-click a documented link to trace its path, or an undocumented one to see what the device reported.
+
+With **Show Neighbors**, neighbors of the selected devices that are not in Nautobot appear with a question mark. **Topology > Discovered Neighbors** lists everything that devices reported.
+
+Some differences are expected:
+
+- Links to devices that do not send LLDP, such as many servers, count as not seen.
+- A cable in another port than documented appears twice: as not seen, and as not documented.
+- If the name of a port is not in Nautobot, such as when a device reports a MAC address, the link counts as confirmed if the documented connection leads to the right device.
+- The comparison uses only the last report of each device, however old it is. The tooltip shows when that was.
+- Names are matched when a report is saved. A device or interface that is added to Nautobot later matches after the next report.
+
+Host names match device names with or without their domain, and interface names may be abbreviated. A name that fits several devices matches none of them.
+
+#### Reading Neighbors from Devices
+
+An administrator has to enable the job **Discover LLDP Neighbors** first. It reads devices over [NAPALM](https://napalm.readthedocs.io/) and changes nothing on them. Run it by hand or on a schedule. It needs:
+
+- NAPALM, which can be installed with `pip install nautobot[napalm]`.
+- A NAPALM driver on the platform of the devices.
+- Credentials: a username and password of the access type *Generic* in the secrets group of a device, or the `NAPALM_USERNAME` and `NAPALM_PASSWORD` settings.
+- The permission `dcim.napalm_read_device` for the user who runs it. Permissions on neighbor reports are not needed.
+
+The job stops after 30 minutes. For a large network, run it for a part of the devices at a time or raise its time limits in Nautobot.
+
+A device that cannot be read keeps its last report. Other tools can send reports through the [REST API](external_interactions.md#lldp-neighbors).
+
+Users need permission to view neighbor reports and discovered neighbors to see the comparison. Neighbors of devices that they may not view do not appear.

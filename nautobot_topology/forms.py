@@ -28,7 +28,12 @@ from nautobot.extras.models import Role, Status
 from nautobot.tenancy.forms import TenancyFilterForm
 
 from nautobot_topology.graph.optional import HAS_BGP_MODELS
-from nautobot_topology.models import INDIVIDUAL_OPTIONS_BOOL_DISPLAY_FIELDS, IndividualOptions, TopologyView
+from nautobot_topology.models import (
+    INDIVIDUAL_OPTIONS_BOOL_DISPLAY_FIELDS,
+    DiscoveredNeighbor,
+    IndividualOptions,
+    TopologyView,
+)
 
 
 class OptionalLayersMixin:  # pylint: disable=too-few-public-methods
@@ -193,6 +198,7 @@ class DeviceFilterForm(OptionalLayersMixin, TenancyFilterForm, NautobotFilterFor
     show_circuit = forms.BooleanField(label=_("Show Circuit Terminations"), required=False, initial=False)
     show_power = forms.BooleanField(label=_("Show Power"), required=False, initial=False)
     show_bgp = forms.BooleanField(label=_("Show BGP Sessions"), required=False, initial=False)
+    show_lldp = forms.BooleanField(label=_("Compare with LLDP"), required=False, initial=False)
 
 
 class AddDeviceForm(BootstrapMixin, forms.Form):
@@ -292,6 +298,20 @@ class TopologyViewFilterForm(NautobotFilterForm):  # pylint: disable=too-many-an
     q = forms.CharField(required=False, label=_("Search"))
     name = forms.CharField(required=False)
     tags = TagFilterField(TopologyView)
+
+
+class DiscoveredNeighborFilterForm(BootstrapMixin, forms.Form):
+    """Filter form for the DiscoveredNeighbor list."""
+
+    model = DiscoveredNeighbor
+    q = forms.CharField(required=False, label=_("Search"))
+    device = DynamicModelMultipleChoiceField(queryset=Device.objects.all(), to_field_name="name", required=False)
+    remote_device = DynamicModelMultipleChoiceField(
+        queryset=Device.objects.all(), to_field_name="name", required=False, label=_("Remote device")
+    )
+    in_nautobot = forms.NullBooleanField(
+        required=False, label=_("Neighbor is in Nautobot"), widget=forms.Select(choices=BOOLEAN_WITH_BLANK_CHOICES)
+    )
 
 
 class IndividualOptionsForm(OptionalLayersMixin, forms.ModelForm):
@@ -420,6 +440,15 @@ class IndividualOptionsForm(OptionalLayersMixin, forms.ModelForm):
         help_text=_(
             "Displays BGP sessions from the BGP Models app as dashed lines: "
             "purple for eBGP, green for iBGP and gray for disabled sessions."
+        ),
+    )
+    show_lldp = forms.BooleanField(
+        label=_("Compare with LLDP"),
+        required=False,
+        initial=False,
+        help_text=_(
+            "Compares links with the LLDP neighbors that devices report: green if both agree, dashed red if a "
+            "documented link was not seen, dashed orange if a link is not documented, and gray if it was not checked."
         ),
     )
     draw_default_layout = forms.BooleanField(

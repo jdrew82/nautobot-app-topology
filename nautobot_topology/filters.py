@@ -3,8 +3,10 @@
 import django_filters
 from django.db.models import Q
 from nautobot.core.filters import (
+    BaseFilterSet,
     MultiValueCharFilter,
     MultiValueMACAddressFilter,
+    NaturalKeyOrPKMultipleChoiceFilter,
     SearchFilter,
     TreeNodeMultipleChoiceFilter,
 )
@@ -21,7 +23,7 @@ from nautobot.extras.filters import NautobotFilterSet
 from nautobot.extras.models import Role
 from nautobot.tenancy.filter_mixins import TenancyModelFilterSetMixin
 
-from nautobot_topology.models import TopologyView
+from nautobot_topology.models import DiscoveredNeighbor, NeighborReport, TopologyView
 
 
 class DeviceFilterSet(NautobotFilterSet, TenancyModelFilterSetMixin):  # pylint: disable=too-many-ancestors
@@ -161,3 +163,65 @@ class TopologyViewFilterSet(NautobotFilterSet):
 
         model = TopologyView
         exclude = ["positions"]
+
+
+class NeighborReportFilterSet(BaseFilterSet):
+    """FilterSet for NeighborReport objects."""
+
+    device = NaturalKeyOrPKMultipleChoiceFilter(
+        queryset=Device.objects.all(), to_field_name="name", label="Device (name or ID)"
+    )
+
+    class Meta:
+        """FilterSet configuration."""
+
+        model = NeighborReport
+        fields = ["id", "device", "collected", "source"]
+
+
+class DiscoveredNeighborFilterSet(BaseFilterSet):
+    """FilterSet for DiscoveredNeighbor objects."""
+
+    q = SearchFilter(
+        filter_predicates={
+            "report__device__name": "icontains",
+            "local_port": "icontains",
+            "remote_host": "icontains",
+            "remote_port": "icontains",
+            "remote_chassis_id": "icontains",
+        }
+    )
+    device = NaturalKeyOrPKMultipleChoiceFilter(
+        field_name="report__device",
+        queryset=Device.objects.all(),
+        to_field_name="name",
+        label="Device (name or ID)",
+    )
+    remote_device = NaturalKeyOrPKMultipleChoiceFilter(
+        queryset=Device.objects.all(), to_field_name="name", label="Remote device (name or ID)"
+    )
+    in_nautobot = django_filters.BooleanFilter(method="filter_in_nautobot", label="Neighbor is in Nautobot")
+
+    class Meta:
+        """FilterSet configuration."""
+
+        model = DiscoveredNeighbor
+        fields = ["id", "device", "local_port", "remote_host", "remote_port", "remote_chassis_id", "remote_device"]
+
+    @classmethod
+    def get_filters(cls):
+        """Leave out the generated filters that would reveal matches with devices that the user may not view."""
+        return {name: item for name, item in super().get_filters().items() if not name.startswith("remote_device__")}
+
+    def filter_queryset(self, queryset):
+        """Only find neighbors by a matching device if the user may view it."""
+        queryset = super().filter_queryset(queryset)
+        if self.form.cleaned_data.get("remote_device"):
+            queryset = self.filter_in_nautobot(queryset, "in_nautobot", True)
+        return queryset
+
+    def filter_in_nautobot(self, queryset, name, value):  # pylint: disable=unused-argument
+        """Filter by whether a neighbor matches a device, as far as the user may view it."""
+        if "has_viewable_match" in queryset.query.annotations:
+            return queryset.filter(has_viewable_match=value)
+        return queryset.filter(remote_device__isnull=not value)

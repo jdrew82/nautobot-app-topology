@@ -57,15 +57,19 @@ class Graph:
 
 
 @dataclass(frozen=True)
-class Context:
+class Context:  # pylint: disable=too-many-instance-attributes
     """The user's request, as seen by a provider."""
 
     user: Any
+    # The devices that match the filters
+    selected: FrozenSet
+    # The selected devices, plus their neighbors if those are shown
     devices: FrozenSet
     locations: FrozenSet
     show_unconnected: bool = False
     show_cables: bool = False
     show_single_cable_logical_conns: bool = False
+    show_neighbors: bool = False
     ignored_types: str = ""
 
     def viewable(self, model):

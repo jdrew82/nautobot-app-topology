@@ -8,18 +8,33 @@ from nautobot.circuits.models import Circuit
 from nautobot.dcim.models import Device, PowerFeed, PowerPanel
 
 from nautobot_topology.graph.base import Context, Graph, NodeRef
+from nautobot_topology.graph.lldp import LldpProvider
 from nautobot_topology.graph.optional import HAS_BGP_MODELS, AutonomousSystem
-from nautobot_topology.graph.providers import PROVIDERS, CableProvider
+from nautobot_topology.graph.providers import (
+    CableProvider,
+    CircuitProvider,
+    LogicalConnectionProvider,
+    PowerProvider,
+)
+from nautobot_topology.models import DiscoveredNeighbor
+
+if HAS_BGP_MODELS:
+    from nautobot_topology.graph.bgp import BgpProvider
+
+# The LLDP layer replaces edges of the layers before it.
+PROVIDERS = [CircuitProvider, PowerProvider, LogicalConnectionProvider, CableProvider, LldpProvider]
 
 # The types of nodes, with the relations that the renderer reads.
 NODE_TYPES = {
     Circuit: ("provider", "circuit_type"),
+    DiscoveredNeighbor: (),
     Device: ("device_type__manufacturer", "location", "primary_ip4", "primary_ip6", "rack", "role"),
     PowerFeed: ("power_panel",),
     PowerPanel: ("location",),
 }
 if HAS_BGP_MODELS:
     NODE_TYPES[AutonomousSystem] = ("provider",)
+    PROVIDERS.append(BgpProvider)
 
 
 def node_id(ref):
@@ -48,11 +63,13 @@ def build_graph(queryset, user, flags, ignored_types="", always_shown=()):
 
     context = Context(
         user=user,
+        selected=frozenset(selected),
         devices=frozenset(selected),
         locations=frozenset(selected.values()),
         show_unconnected=flags["show_unconnected"],
         show_cables=flags["show_cables"],
         show_single_cable_logical_conns=flags["show_single_cable_logical_conns"],
+        show_neighbors=flags["show_neighbors"],
         ignored_types=ignored_types,
     )
     enabled = [provider for provider in PROVIDERS if flags.get(provider.flag)]

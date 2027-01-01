@@ -27,6 +27,11 @@ menu_items = (
                         ),
                         permissions=["nautobot_topology.view_topologyview"],
                     ),
+                    NavMenuItem(
+                        link="plugins:nautobot_topology:discoveredneighbor_list",
+                        name="Discovered Neighbors",
+                        permissions=["nautobot_topology.view_discoveredneighbor"],
+                    ),
                 ),
             ),
             NavMenuGroup(

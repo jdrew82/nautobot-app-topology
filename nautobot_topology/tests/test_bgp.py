@@ -262,7 +262,7 @@ nautobot.setup(config_path=sys.argv[1])
 from django.core.management import call_command
 call_command("check")
 from nautobot_topology.forms import DeviceFilterForm, IndividualOptionsForm
-from nautobot_topology.graph.providers import PROVIDERS
+from nautobot_topology.graph.service import PROVIDERS
 assert "nautobot_bgp_models" not in sys.modules
 assert "show_bgp" not in DeviceFilterForm().fields
 assert "show_bgp" not in IndividualOptionsForm().fields
