@@ -10,8 +10,8 @@ from django.db import models
 from django.http import QueryDict
 from django.urls import reverse
 from django.utils import timezone
-from nautobot.apps.models import BaseModel, PrimaryModel, extras_features
-from nautobot.core.models import BaseManager
+from nautobot.apps.constants import CHARFIELD_MAX_LENGTH
+from nautobot.apps.models import BaseManager, BaseModel, PrimaryModel, extras_features
 
 from nautobot_topology.querysets import DiscoveredNeighborQuerySet, NeighborReportQuerySet
 from nautobot_topology.utils import (
@@ -233,10 +233,10 @@ class DiscoveredNeighbor(BaseModel):
     """A neighbor in a report, as the device described it and as the matching objects in Nautobot."""
 
     report = models.ForeignKey(NeighborReport, on_delete=models.CASCADE, related_name="neighbors")
-    local_port = models.CharField(max_length=255)
-    remote_host = models.CharField(max_length=255, blank=True)
-    remote_port = models.CharField(max_length=255, blank=True)
-    remote_chassis_id = models.CharField("remote chassis ID", max_length=255, blank=True)
+    local_port = models.CharField(max_length=CHARFIELD_MAX_LENGTH)
+    remote_host = models.CharField(max_length=CHARFIELD_MAX_LENGTH, blank=True)
+    remote_port = models.CharField(max_length=CHARFIELD_MAX_LENGTH, blank=True)
+    remote_chassis_id = models.CharField("remote chassis ID", max_length=CHARFIELD_MAX_LENGTH, blank=True)
 
     # Empty if Nautobot has no such object, or several that match equally well.
     interface = models.ForeignKey("dcim.Interface", on_delete=models.SET_NULL, related_name="+", null=True, blank=True)

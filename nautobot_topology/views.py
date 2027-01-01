@@ -320,7 +320,7 @@ class TopologyViewUIViewSet(NautobotUIViewSet):
 
 
 class DiscoveredNeighborUIViewSet(ObjectDetailViewMixin, ObjectListViewMixin):  # pylint: disable=abstract-method
-    """List and detail pages of LLDP neighbors, which only change when a device is read again."""
+    """List and detail pages of LLDP neighbors, which only change when a new report of their device is saved."""
 
     queryset = DiscoveredNeighbor.objects.select_related("report__device")
     serializer_class = DiscoveredNeighborSerializer
@@ -330,7 +330,7 @@ class DiscoveredNeighborUIViewSet(ObjectDetailViewMixin, ObjectListViewMixin):  
     action_buttons = ()
 
     def get_queryset(self):
-        """Add what the neighbors match."""
+        """Add the matching objects that the user may view."""
         return with_viewable_matches(super().get_queryset(), self.request.user)
 
     object_detail_content = ObjectDetailContent(

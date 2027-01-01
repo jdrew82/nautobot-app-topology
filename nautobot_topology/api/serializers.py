@@ -1,6 +1,8 @@
 """REST API serializers for nautobot_topology."""
 
+from django.core.exceptions import ValidationError
 from nautobot.apps.api import NautobotModelSerializer, TaggedModelSerializerMixin
+from nautobot.apps.constants import CHARFIELD_MAX_LENGTH
 from nautobot.core.api.serializers import ValidatedModelSerializer
 from nautobot.dcim.models import Device
 from rest_framework import serializers
@@ -77,7 +79,7 @@ class DiscoveredNeighborSerializer(ValidatedModelSerializer):  # pylint: disable
         attribute = f"viewable_{name}"
         if hasattr(instance, attribute):
             return getattr(instance, attribute) is not None
-        # Others, such as Nautobot's export job, bring their own queryset.
+        # Other callers, such as Nautobot's export job, use their own querysets, which lack these attributes.
         request = self.context.get("request")
         if request is None:
             return False
@@ -88,10 +90,10 @@ class DiscoveredNeighborSerializer(ValidatedModelSerializer):  # pylint: disable
 class ReportedNeighborSerializer(serializers.Serializer):  # pylint: disable=abstract-method
     """A neighbor as a device describes it."""
 
-    local_port = serializers.CharField(max_length=255)
-    remote_host = serializers.CharField(max_length=255, required=False, allow_blank=True)
-    remote_port = serializers.CharField(max_length=255, required=False, allow_blank=True)
-    remote_chassis_id = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    local_port = serializers.CharField(max_length=CHARFIELD_MAX_LENGTH)
+    remote_host = serializers.CharField(max_length=CHARFIELD_MAX_LENGTH, required=False, allow_blank=True)
+    remote_port = serializers.CharField(max_length=CHARFIELD_MAX_LENGTH, required=False, allow_blank=True)
+    remote_chassis_id = serializers.CharField(max_length=CHARFIELD_MAX_LENGTH, required=False, allow_blank=True)
 
 
 class NeighborReportSerializer(ValidatedModelSerializer):  # pylint: disable=too-many-ancestors
@@ -108,15 +110,18 @@ class NeighborReportSerializer(ValidatedModelSerializer):  # pylint: disable=too
         extra_kwargs = {"device": {"validators": []}}
 
     def validate(self, attrs):
-        """Skip the validation of the model, which rejects a second report on a device."""
+        """Leave the validation of the model to `save_report()`. Here it would reject a second report on a device."""
         return attrs
 
     def create(self, validated_data):
         """Replace the report of the device."""
         neighbors = [Neighbor.clean(**neighbor) for neighbor in validated_data["neighbors"]]
-        return save_report(
-            validated_data["device"],
-            neighbors,
-            source=validated_data.get("source") or "REST API",
-            collected=validated_data.get("collected"),
-        )
+        try:
+            return save_report(
+                validated_data["device"],
+                neighbors,
+                source=validated_data.get("source") or "REST API",
+                collected=validated_data.get("collected"),
+            )
+        except ValidationError as error:
+            raise serializers.ValidationError(serializers.as_serializer_error(error)) from error

@@ -23,7 +23,7 @@ class LldpProvider(LogicalConnectionProvider):
     flag = "show_lldp"
 
     def reported(self):
-        """Return the neighbors that the selected devices see, and by which devices they are seen.
+        """Return the reported neighbors that involve the selected devices, on either end.
 
         Each gets the attribute `local_device`, the device that it is connected to.
         """
@@ -83,7 +83,7 @@ class LldpProvider(LogicalConnectionProvider):
 
     def documented(self, links, seen):
         """Yield the links in Nautobot."""
-        checked = self.last_checked()
+        checked, hidden = self.last_checked()
         for pair, is_active in links.active.items():
             if not pair <= links.interfaces.keys():
                 continue
@@ -103,7 +103,9 @@ class LldpProvider(LogicalConnectionProvider):
                 # Nobody expects to see a link that is only planned. The cable layer shows it as usual.
                 continue
             else:
-                kind = "lldp missing" if dates else "lldp unchecked"
+                # Do not claim that nobody saw a link if that may only be hidden from the user.
+                is_hidden = any(end.node.pk in hidden for end in ends)
+                kind = "lldp missing" if dates and not is_hidden else "lldp unchecked"
             yield Edge(kind, *ends, url=trace_url(min(pair)), details=tuple(details))
 
     def undocumented(self, links, rows):
@@ -138,16 +140,28 @@ class LldpProvider(LogicalConnectionProvider):
             )
 
     def last_checked(self):
-        """Map the selected devices to the time of their report, if they have one."""
+        """Return when the selected devices were last read, and the devices with neighbors that the user may not view."""
         chassis = Device.objects.filter(pk__in=self.context.devices, virtual_chassis__master__isnull=False)
         # The master reports the neighbors of all members of a virtual chassis.
         masters = dict(chassis.values_list("pk", "virtual_chassis__master"))
-        reports = self.context.viewable(NeighborReport).filter(device__in={*self.context.devices, *masters.values()})
+        devices = {*self.context.devices, *masters.values()}
+        reports = self.context.viewable(NeighborReport).filter(device__in=devices)
         collected = dict(reports.values_list("device", "collected"))
+
+        hidden_reports = NeighborReport.objects.filter(device__in=devices).exclude(device__in=collected)
+        hidden_neighbors = DiscoveredNeighbor.objects.filter(report__device__in=devices).exclude(
+            pk__in=self.context.viewable(DiscoveredNeighbor).values("pk")
+        )
+        hidden = {
+            *hidden_reports.values_list("device", flat=True),
+            *hidden_neighbors.values_list("report__device", flat=True),
+        }
         for member, master in masters.items():
             if master in collected:
                 collected.setdefault(member, collected[master])
-        return collected
+            if master in hidden:
+                hidden.add(member)
+        return collected, hidden
 
 
 class _DocumentedLinks:
@@ -168,7 +182,9 @@ class _DocumentedLinks:
             self.peers[destination].add(origin)
         self.devices = {pk: end.node.pk for pk, end in interfaces.items()}
         # Only used to compare. An interface that the user may not view does not appear anywhere.
-        others = Interface.objects.filter(pk__in=self.peers.keys() - interfaces.keys())
+        others = Interface.objects.filter(pk__in=self.peers.keys() - interfaces.keys()).select_related(
+            "device", "module"
+        )
         self.devices.update((interface.pk, getattr(interface.parent, "pk", None)) for interface in others)
 
     def comparable(self, row):

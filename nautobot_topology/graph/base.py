@@ -61,8 +61,9 @@ class Context:  # pylint: disable=too-many-instance-attributes
     """The user's request, as seen by a provider."""
 
     user: Any
-    # The devices that match the filters, and with their neighbors if those are shown
+    # The devices that match the filters
     selected: FrozenSet
+    # The selected devices, plus their neighbors if those are shown
     devices: FrozenSet
     locations: FrozenSet
     show_unconnected: bool = False

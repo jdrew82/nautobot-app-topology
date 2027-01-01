@@ -10,8 +10,9 @@ from types import SimpleNamespace
 from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
-from django.db import OperationalError, connection, transaction
-from django.test import RequestFactory, override_settings, skipUnlessDBFeature
+from django.core.exceptions import ValidationError
+from django.db import OperationalError, connection
+from django.test import RequestFactory, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from nautobot.apps.testing import TransactionTestCase, create_job_result_and_run_job
@@ -36,7 +37,7 @@ from nautobot.extras.choices import (
     SecretsGroupAccessTypeChoices,
     SecretsGroupSecretTypeChoices,
 )
-from nautobot.extras.models import JobLogEntry, Role, Secret, SecretsGroup, SecretsGroupAssociation, Status
+from nautobot.extras.models import JobLogEntry, Role, Secret, SecretsGroup, SecretsGroupAssociation, Status, Tag
 from nautobot.users.models import ObjectPermission
 
 import nautobot_topology
@@ -45,7 +46,7 @@ from nautobot_topology.api.serializers import DiscoveredNeighborSerializer
 from nautobot_topology.graph.render import EDGE_STYLES
 from nautobot_topology.management.demo_lldp import create_demo_reports
 from nautobot_topology.models import DiscoveredNeighbor, NeighborReport
-from nautobot_topology.neighbors import Neighbor, find_devices, lock_devices, save_report
+from nautobot_topology.neighbors import Neighbor, find_devices, save_report
 from nautobot_topology.tests.base import TopologyTestCase, connect
 
 KINDS = {
@@ -282,9 +283,18 @@ class LldpTopologyTest(LldpTestCase):
             with self.subTest(model=model):
                 self.limit(model, pk__isnull=True)
                 graph = self.lldp(show_neighbors="on")
-                self.assertNotIn("lldp confirmed", self.by_kind(graph))
+                # In particular, links must not look as if nobody saw them.
+                self.assertEqual(self.by_kind(graph).keys(), {"lldp unchecked"})
                 self.assertNotIn("oob-switch", str(graph))
                 self.limit(model)
+
+    def test_partly_hidden_neighbors(self):
+        """A link only counts as not seen if the user may view everything that both ends reported."""
+        self.limit("discoveredneighbor", report__device__name="nyc-dc1-spine-1")
+        found = self.by_kind(self.lldp(location="NYC-DC1"))
+        self.assertIn(("nyc-dc1-leaf-1", "nyc-dc1-spine-1"), found["lldp confirmed"])
+        self.assertIn(("nyc-dc1-leaf-1", "nyc-dc1-spine-2"), found["lldp unchecked"])
+        self.assertNotIn("lldp missing", found)
 
     def test_values_are_escaped(self):
         """A neighbor can send any name, which must not inject HTML."""
@@ -300,6 +310,15 @@ class LldpTopologyTest(LldpTestCase):
         for params in ({"name": "nyc-dc1-leaf-1"}, {"name": "nyc-dc1-leaf-1"}, {}):
             with CaptureQueriesContext(connection) as queries:
                 self.lldp(show_neighbors="on", **params)
+            counts.append(len(queries))
+        self.assertLessEqual(counts[2], counts[1] + 3)
+
+    def test_query_count_with_links_to_other_devices(self):
+        """Links to devices that are not selected do not take a query each."""
+        counts = []
+        for names in (["nyc-dc1-leaf-1"], ["nyc-dc1-leaf-1"], ["nyc-dc1-spine-1", "nyc-dc1-spine-2"]):
+            with CaptureQueriesContext(connection) as queries:
+                self.lldp(name=names)
             counts.append(len(queries))
         self.assertLessEqual(counts[2], counts[1] + 3)
 
@@ -368,6 +387,12 @@ class MatchingTest(LldpTestCase):
             self.assertEqual(getattr(row.remote_interface, "module", None), module)
             self.assertEqual(row.remote_device, device)
             parent = {"parent_module": module}
+
+    def test_nul_characters(self):
+        """A neighbor can send characters that the database does not accept."""
+        neighbor = Neighbor.clean(local_port="Ethernet1", remote_host="evil\x00host")
+        report = save_report(self.demo_device("nyc-dc1-leaf-1"), [neighbor])
+        self.assertEqual(report.neighbors.get().remote_host, "evilhost")
 
     def test_new_report_replaces_the_old_one(self):
         """Neighbors that are still there keep their row, and the others disappear."""
@@ -463,7 +488,7 @@ class NeighborApiTest(LldpTestCase):
         self.add_permissions("nautobot_topology.add_neighborreport")
         device = self.demo_device("lax-dc1-leaf-4")
 
-        def lock(pks):
+        def lock(pks, neighbors):  # pylint: disable=unused-argument
             self.assertEqual(set(pks), {device.pk})
             self.assertTrue(connection.in_atomic_block)
             NeighborReport.objects.create(device=device, source="Other")
@@ -521,6 +546,54 @@ class NeighborApiTest(LldpTestCase):
         other = DiscoveredNeighbor.objects.filter(report__device__name="nyc-dc1-leaf-2").first()
         self.assertHttpStatus(self.client.get(other.get_absolute_url()), 404)
 
+    def test_sorting_does_not_reveal_matches(self):
+        """Neighbors can be sorted by what was reported, but not by what it matches."""
+        api = "/api/plugins/topology/discovered-neighbors/"
+
+        def ids(**params):
+            return [row["id"] for row in self.client.get(api, {"limit": 0, **params}).json()["results"]]
+
+        self.assertNotEqual(ids(sort="remote_port"), ids(sort="-remote_port"))
+        for field in ("remote_device", "remote_interface", "interface"):
+            with self.subTest(field=field):
+                self.assertEqual(ids(sort=field), ids(sort=f"-{field}"))
+
+    def test_hidden_neighbors_in_reports(self):
+        """A report only contains the neighbors that the user may view."""
+        self.limit("discoveredneighbor", remote_host__startswith="nyc-dc1-spine-1")
+        response = self.client.get(self.url, {"device": "nyc-dc1-leaf-1", "exclude_m2m": "false"})
+        (report,) = response.json()["results"]
+        self.assertEqual([row["remote_host"] for row in report["neighbors"]], ["nyc-dc1-spine-1.example.com"])
+
+    def test_validation_of_the_model(self):
+        """Validation rules of other Apps apply, and their message reaches the client."""
+        self.add_permissions("nautobot_topology.add_neighborreport", "nautobot_topology.change_neighborreport")
+        with mock.patch.object(DiscoveredNeighbor, "full_clean", side_effect=ValidationError("Not allowed here")):
+            response = self.post(self.data())
+        self.assertContains(response, "Not allowed here", status_code=400)
+
+    def test_filter_reports(self):
+        """Reports can be filtered by device, source and time."""
+        NeighborReport.objects.filter(device__name="nyc-dc1-leaf-1").update(
+            source="Other", collected="2020-01-01T00:00:00Z"
+        )
+        total = NeighborReport.objects.count()
+        for query, count in (
+            ({"device": "nyc-dc1-leaf-1"}, 1),
+            ({"source": "Other"}, 1),
+            ({"collected__gt": "2021-01-01"}, total - 1),
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(self.client.get(self.url, query).json()["count"], count)
+
+    def test_delete(self):
+        """Deleting a report takes permission and deletes its neighbors."""
+        report = NeighborReport.objects.get(device__name="nyc-dc1-leaf-1")
+        self.assertHttpStatus(self.client.delete(f"{self.url}{report.pk}/"), 403)
+        self.add_permissions("nautobot_topology.delete_neighborreport")
+        self.assertHttpStatus(self.client.delete(f"{self.url}{report.pk}/"), 204)
+        self.assertFalse(DiscoveredNeighbor.objects.filter(report=report.pk).exists())
+
     def test_pages(self):
         """The list and detail pages work and need permission."""
         list_url = reverse("plugins:nautobot_topology:discoveredneighbor_list")
@@ -534,7 +607,7 @@ class NeighborApiTest(LldpTestCase):
 
 
 class FakeConnection:
-    """Stands in for a NAPALM driver."""
+    """Fake NAPALM driver for the tests."""
 
     detail = {
         "Ethernet49": [
@@ -590,6 +663,8 @@ class DiscoverNeighborsTest(TransactionTestCase):
         self.user.save()
         location_type = LocationType.objects.create(name="Lab site")
         location_type.content_types.add(ContentType.objects.get_for_model(Device))
+        self.room_type = LocationType.objects.create(name="Lab room", parent=location_type)
+        self.room_type.content_types.add(ContentType.objects.get_for_model(Device))
         status = Status.objects.get(name="Active")
         role = Role.objects.create(name="Lab switch")
         role.content_types.add(ContentType.objects.get_for_model(Device))
@@ -644,22 +719,62 @@ class DiscoverNeighborsTest(TransactionTestCase):
 
     def test_error_while_saving(self):
         """The job goes on if it cannot save the neighbors of a device."""
-        with mock.patch.object(jobs, "save_report", side_effect=OperationalError("deadlock detected")):
-            result, _ = self.run_job()
-        self.assertEqual(result.result, "Read 0 devices, 2 failed")
-        self.assertTrue(JobLogEntry.objects.filter(job_result=result, message__contains="deadlock").exists())
+        for error in (OperationalError("No luck"), ValidationError("No luck")):
+            with self.subTest(error=error):
+                with mock.patch.object(jobs, "save_report", side_effect=error):
+                    result, _ = self.run_job()
+                self.assertEqual(result.result, "Read 0 devices, 2 failed")
+                self.assertTrue(JobLogEntry.objects.filter(job_result=result, message__contains="No luck").exists())
 
-    @skipUnlessDBFeature("has_select_for_no_key_update")
+    def test_filters(self):
+        """The job can be limited to locations with those below them, roles and tags."""
+        other = Location.objects.create(
+            name="Room", parent=self.spine.location, location_type=self.room_type, status=self.spine.status
+        )
+        role = Role.objects.create(name="Lab router")
+        role.content_types.add(ContentType.objects.get_for_model(Device))
+        Device.objects.filter(pk=self.broken.pk).update(location=other, role=role)
+        tag = Tag.objects.create(name="Lab tag")
+        tag.content_types.add(ContentType.objects.get_for_model(Device))
+        self.broken.tags.add(tag)
+        job = jobs.DiscoverNeighbors()
+        with mock.patch.object(jobs.DiscoverNeighbors, "user", self.user):
+            for filters, expected in (
+                ({"locations": Location.objects.filter(name="Lab")}, {self.spine, self.broken}),
+                ({"locations": Location.objects.filter(name="Room")}, {self.broken}),
+                ({"roles": Role.objects.filter(name="Lab router")}, {self.broken}),
+                ({"tags": Tag.objects.filter(name="Lab tag")}, {self.broken}),
+            ):
+                with self.subTest(filters=filters):
+                    values = {"devices": None, "locations": None, "roles": None, "tags": None, **filters}
+                    self.assertEqual(set(job.selected_devices(**values)), expected)
+
+    def test_stop_early(self):
+        """If the job stops, such as at its time limit, it does not connect to the remaining devices."""
+        started = []
+
+        def read(number):
+            started.append(number)
+            return []
+
+        with mock.patch.object(jobs, "read_neighbors", side_effect=read):
+            results = jobs.read_all({number: (number,) for number in range(1000)}, connections=1)
+            next(results)
+            results.close()
+        self.assertLess(len(started), 1000)
+
     def test_devices_that_report_each_other(self):
         """Two devices can report each other at the same time."""
         barrier = Barrier(2)
 
         def report(device, neighbor):
             try:
-                with transaction.atomic():
-                    lock_devices([device.pk])
-                    barrier.wait(10)
-                    save_report(device, [Neighbor("Ethernet1", neighbor.name)])
+                for number in range(20):
+                    barrier.wait(30)
+                    save_report(device, [Neighbor(f"Ethernet{number}", neighbor.name)])
+            except BaseException:
+                barrier.abort()
+                raise
             finally:
                 connection.close()
 
@@ -730,3 +845,14 @@ class DiscoverNeighborsTest(TransactionTestCase):
         """A device without a NAPALM driver cannot be read."""
         with self.assertRaisesRegex(ValueError, "no NAPALM driver"):
             jobs.connection_arguments(self.server)
+
+
+class DemoWithoutLldpTest(TopologyTestCase):
+    """The demo sites without LLDP neighbors."""
+
+    demo_options = ("--no-power", "--no-bgp", "--no-lldp")
+
+    def test_no_reports(self):
+        """The option of the demo command leaves out the reports."""
+        self.assertTrue(Device.objects.exists())
+        self.assertFalse(NeighborReport.objects.exists())

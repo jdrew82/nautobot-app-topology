@@ -28,7 +28,7 @@ from nautobot_topology.api.serializers import (
 from nautobot_topology.filters import DiscoveredNeighborFilterSet, NeighborReportFilterSet, TopologyViewFilterSet
 from nautobot_topology.graph import node_id, parse_node_id
 from nautobot_topology.models import DEFAULT_VIEW_NAME, DiscoveredNeighbor, NeighborReport, RoleImage, TopologyView
-from nautobot_topology.neighbors import lock_devices, with_viewable_matches
+from nautobot_topology.neighbors import Neighbor, lock_devices, with_viewable_matches
 from nautobot_topology.utils import export_data_to_xml, get_image_from_url
 from nautobot_topology.views import (
     filtered_topology_devices_and_options,
@@ -58,16 +58,18 @@ class DiscoveredNeighborViewSet(ReadOnlyModelViewSet):  # pylint: disable=too-ma
     queryset = DiscoveredNeighbor.objects.all()
     serializer_class = DiscoveredNeighborSerializer
     filterset_class = DiscoveredNeighborFilterSet
+    # Sorting by a match would reveal it to users who may not view it.
+    ordering_fields = ("id", "local_port", "remote_host", "remote_port", "remote_chassis_id", "report__collected")
 
     def get_queryset(self):
-        """Add what the neighbors match."""
+        """Add the matching objects that the user may view."""
         return with_viewable_matches(super().get_queryset(), self.request.user)
 
 
 class NeighborReportViewSet(ModelViewSet):  # pylint: disable=too-many-ancestors
     """REST API for the LLDP neighbors that a device reports. A new report replaces the previous one."""
 
-    queryset = NeighborReport.objects.prefetch_related("neighbors")
+    queryset = NeighborReport.objects.all()
     serializer_class = NeighborReportSerializer
     filterset_class = NeighborReportFilterSet
     http_method_names = ["get", "post", "delete", "head", "options"]
@@ -81,7 +83,8 @@ class NeighborReportViewSet(ModelViewSet):  # pylint: disable=too-many-ancestors
         if len(devices) != len(reports):
             raise ValidationError("A request can contain only one report for each device.")
         # Another report must not appear between the check and the change.
-        lock_devices(devices)
+        neighbors = [Neighbor.clean(**neighbor) for report in reports for neighbor in report["neighbors"]]
+        lock_devices(devices, neighbors)
         viewable = Device.objects.restrict(self.request.user, "view").filter(pk__in=devices)
         existing = NeighborReport.objects.filter(device__in=devices)
         changeable = existing.restrict(self.request.user, "change")

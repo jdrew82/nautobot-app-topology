@@ -8,6 +8,7 @@ from django.db import connection, transaction
 from django.db.models import Prefetch, Q
 from django.db.models.functions import Lower
 from django.utils import timezone
+from nautobot.apps.constants import CHARFIELD_MAX_LENGTH
 from nautobot.dcim.models import Device, Interface
 from netutils.interface import canonical_interface_name
 
@@ -26,11 +27,17 @@ class Neighbor:
     @classmethod
     def clean(cls, **values):
         """Return a neighbor with values that fit the database."""
-        return cls(**{name: str(value or "").strip()[:255] for name, value in values.items()})
+        # PostgreSQL does not store NUL characters.
+        return cls(
+            **{
+                name: str(value or "").replace("\x00", "").strip()[:CHARFIELD_MAX_LENGTH]
+                for name, value in values.items()
+            }
+        )
 
 
 def with_viewable_matches(neighbors, user):
-    """Add what the neighbors match, as far as the user may view it.
+    """Prefetch the interface, remote device and remote interface that each neighbor matches, if the user may view them.
 
     Each neighbor gets the attributes `viewable_interface`, `viewable_remote_device` and `viewable_remote_interface`.
     """
@@ -43,25 +50,34 @@ def with_viewable_matches(neighbors, user):
     )
 
 
-def lock_devices(pks):
-    """Wait for other reports of the devices to be saved. Holds the locks until the end of the transaction."""
-    # Saving a neighbor makes the database lock the device that it matches. The weaker lock allows that, or else two
-    # devices that report each other at the same time would cause a deadlock. MySQL does not have it.
+def lock_devices(pks, neighbors):
+    """Wait for other reports of the devices to be saved. Holds the locks until the end of the transaction.
+
+    Saving a neighbor makes the database lock the device that it matches, so two devices that report each other at the
+    same time could cause a deadlock.
+    """
+    # PostgreSQL has a lock that does not conflict with the one for a matching device.
     weaker = connection.features.has_select_for_no_key_update
-    # The same order everywhere prevents deadlocks between requests with several reports.
+    if not weaker:
+        # MySQL does not have it, so lock the matching devices from the start.
+        matches = find_devices({neighbor.remote_host for neighbor in neighbors})
+        pks = {*pks, *(device.pk for device in matches.values())}
+    # The same order everywhere prevents deadlocks.
     list(Device.objects.select_for_update(no_key=weaker).filter(pk__in=pks).order_by("pk").values_list("pk", flat=True))
 
 
 @transaction.atomic
 def save_report(device, neighbors, source="", collected=None):
     """Replace what is known about the neighbors of a device."""
-    lock_devices([device.pk])
-    values = {"collected": collected or timezone.now(), "source": source[:100]}
-    report, _ = NeighborReport.objects.update_or_create(device=device, defaults=values)
+    lock_devices([device.pk], neighbors)
+    report = NeighborReport.objects.filter(device=device).first() or NeighborReport(device=device)
+    report.collected = collected or timezone.now()
+    report.source = source[:100]
+    report.validated_save()
 
     neighbors = list(dict.fromkeys(neighbors))
     devices = find_devices({neighbor.remote_host for neighbor in neighbors})
-    ports = {pk: _Ports(match) for pk, match in {match.pk: match for match in devices.values()}.items()}
+    ports = {match.pk: _Ports(match) for match in set(devices.values())}
     local_ports = _Ports(device)
 
     # Keep the rows of neighbors that are still there, because saved views refer to them.
@@ -79,7 +95,7 @@ def save_report(device, neighbors, source="", collected=None):
         if row.remote_interface:
             # In a virtual chassis, the port can belong to another member than the one with the host name.
             row.remote_device = row.remote_interface.parent
-        row.save()
+        row.validated_save()
     report.neighbors.filter(pk__in=[row.pk for row in existing.values()]).delete()
     return report
 
@@ -96,7 +112,7 @@ def host_names(host):
 
 
 def find_devices(hosts):
-    """Map host names to the devices that they stand for. Leave out names that are unknown or ambiguous."""
+    """Map each host name to the device that it matches. Leave out names that are unknown or ambiguous."""
     names = {host: host_names(host) for host in hosts}
     names = {host: forms for host, forms in names.items() if all(forms)}
     if not names:

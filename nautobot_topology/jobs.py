@@ -3,7 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from django.conf import settings
-from django.core.exceptions import ObjectDoesNotExist
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import DatabaseError
 from nautobot.apps.jobs import IntegerVar, Job, MultiObjectVar, register_jobs
 from nautobot.dcim.models import Device, Location
@@ -55,6 +55,7 @@ def connection_arguments(device):
 
 def read_neighbors(driver, arguments):
     """Connect to a device and return its LLDP neighbors. Runs in a thread, so it must not use the database."""
+    # NAPALM is an optional dependency. The job fails with an explanation if it is missing.
     import napalm  # pylint: disable=import-outside-toplevel,import-error
 
     with napalm.get_network_driver(driver)(**arguments) as connection:
@@ -78,14 +79,17 @@ def read_neighbors(driver, arguments):
 
 def read_all(targets, connections):
     """Read several devices at the same time. Yield each one with its neighbors, or with an error."""
-    with ThreadPoolExecutor(max_workers=connections) as executor:
+    executor = ThreadPoolExecutor(max_workers=connections)
+    try:
         futures = {executor.submit(read_neighbors, *target): device for device, target in targets.items()}
         for future in as_completed(futures):
             error = future.exception()
             if isinstance(error, ModuleNotFoundError) and error.name == "napalm":
-                executor.shutdown(cancel_futures=True)
                 raise error
             yield futures[future], None if error else future.result(), error
+    finally:
+        # Do not connect to more devices if the job stops early, such as at its time limit.
+        executor.shutdown(cancel_futures=True)
 
 
 class DiscoverNeighbors(Job):
@@ -108,6 +112,9 @@ class DiscoverNeighbors(Job):
             "Nothing changes on the devices. Without a filter, the job reads all devices with a NAPALM driver."
         )
         has_sensitive_variables = False
+        # Devices that do not answer take the whole NAPALM timeout.
+        soft_time_limit = 1800
+        time_limit = 2000
 
     def selected_devices(self, devices, locations, roles, tags):
         """Return the devices that match the filters and that the user may read with NAPALM."""
@@ -152,8 +159,7 @@ class DiscoverNeighbors(Job):
                     continue
                 try:
                     report = save_report(device, neighbors, source="NAPALM")
-                except DatabaseError as error:
-                    # Such as a conflict with a report that another tool saves at the same time.
+                except (DatabaseError, ValidationError) as error:
                     failed += 1
                     self.logger.error("Could not save the neighbors: %s", error, extra={"object": device})
                     continue

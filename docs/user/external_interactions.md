@@ -29,6 +29,8 @@ curl -X POST https://nautobot.example.com/api/plugins/topology/neighbor-reports/
   }'
 ```
 
-Only `local_port` is required for a neighbor. `remote_chassis_id` is optional too, and so is `collected`, the time when the device was read. This takes permission to view the device, to add neighbor reports and, to replace one, to change neighbor reports.
+Only `local_port` is required for a neighbor. `remote_chassis_id` and `collected`, the time when the device was read, are optional.
+
+To send a report, you need permission to view the device and to add neighbor reports. To replace a report, you also need permission to change neighbor reports.
 
 `/api/plugins/topology/discovered-neighbors/` lists single neighbors with the devices and interfaces that they match. For example, `?in_nautobot=false` returns those whose device is not in Nautobot.

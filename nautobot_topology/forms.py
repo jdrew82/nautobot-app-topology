@@ -67,7 +67,6 @@ class DeviceFilterForm(OptionalLayersMixin, TenancyFilterForm, NautobotFilterFor
     #             "show_circuit",
     #             "show_power",
     #             "show_bgp",
-    #             "show_lldp",
     #         ),
     #     ),
     #     (_("Device"), ("id",)),
