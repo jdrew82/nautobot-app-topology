@@ -5,14 +5,15 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 from types import SimpleNamespace
 from unittest import mock
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
-from django.db import OperationalError, connection
-from django.test import RequestFactory, override_settings
+from django.db import OperationalError, connection, transaction
+from django.test import RequestFactory, override_settings, skipIfDBFeature
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from nautobot.apps.testing import TransactionTestCase, create_job_result_and_run_job
@@ -46,7 +47,7 @@ from nautobot_topology.api.serializers import DiscoveredNeighborSerializer
 from nautobot_topology.graph.render import EDGE_STYLES
 from nautobot_topology.management.demo_lldp import create_demo_reports
 from nautobot_topology.models import DiscoveredNeighbor, NeighborReport
-from nautobot_topology.neighbors import Neighbor, find_devices, save_report
+from nautobot_topology.neighbors import Neighbor, find_devices, lock_devices, save_report
 from nautobot_topology.tests.base import TopologyTestCase, connect
 
 KINDS = {
@@ -751,17 +752,49 @@ class DiscoverNeighborsTest(TransactionTestCase):
 
     def test_stop_early(self):
         """If the job stops, such as at its time limit, it does not connect to the remaining devices."""
-        started = []
+        started, release = [], Event()
 
         def read(number):
             started.append(number)
+            # Keep the worker busy with the second device until the job has stopped.
+            if number:
+                release.wait(30)
             return []
 
-        with mock.patch.object(jobs, "read_neighbors", side_effect=read):
-            results = jobs.read_all({number: (number,) for number in range(1000)}, connections=1)
+        class Executor(ThreadPoolExecutor):
+            """Lets the worker go on after the other devices are canceled."""
+
+            def shutdown(self, wait=True, *, cancel_futures=False):
+                super().shutdown(wait=False, cancel_futures=cancel_futures)
+                release.set()
+                super().shutdown(wait=wait)
+
+        with mock.patch.object(jobs, "read_neighbors", read), mock.patch.object(jobs, "ThreadPoolExecutor", Executor):
+            results = jobs.read_all({number: (number,) for number in range(10)}, connections=1)
             next(results)
             results.close()
-        self.assertLess(len(started), 1000)
+        self.assertLessEqual(len(started), 2)
+
+    def test_time_limit_while_preparing(self):
+        """The time limit stops the job, and does not count as a problem of a device."""
+        with mock.patch.object(jobs, "connection_arguments", side_effect=SoftTimeLimitExceeded()):
+            result, created = self.run_job()
+        self.assertEqual(result.status, JobResultStatusChoices.STATUS_FAILURE)
+        self.assertIn("SoftTimeLimitExceeded", result.traceback)
+        self.assertEqual(created, [])
+
+    @skipIfDBFeature("has_select_for_no_key_update")
+    def test_lock_members_of_a_virtual_chassis(self):
+        """Where saving a neighbor needs its lock, a device in the same virtual chassis is locked too."""
+        chassis = VirtualChassis.objects.create(name="stack")
+        Device.objects.filter(name="broken").update(virtual_chassis=chassis, vc_position=1)
+        Device.objects.filter(name="server").update(virtual_chassis=chassis, vc_position=2)
+        VirtualChassis.objects.filter(pk=chassis.pk).update(master=self.broken)
+        with transaction.atomic(), CaptureQueriesContext(connection) as queries:
+            lock_devices([self.spine.pk], [Neighbor("Ethernet1", "broken")])
+        (query,) = (query["sql"] for query in queries if "FOR UPDATE" in query["sql"])
+        for device in (self.spine, self.broken, self.server):
+            self.assertIn(device.pk.hex, query.replace("-", ""))
 
     def test_devices_that_report_each_other(self):
         """Two devices can report each other at the same time."""

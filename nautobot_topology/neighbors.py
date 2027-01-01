@@ -61,7 +61,10 @@ def lock_devices(pks, neighbors):
     if not weaker:
         # MySQL does not have it, so lock the matching devices from the start.
         matches = find_devices({neighbor.remote_host for neighbor in neighbors})
-        pks = {*pks, *(device.pk for device in matches.values())}
+        matches = {device.pk for device in matches.values()}
+        # A port of a virtual chassis can belong to another member than the one with the host name.
+        members = Device.objects.filter(virtual_chassis__master__in=matches).values_list("pk", flat=True)
+        pks = {*pks, *matches, *members}
     # The same order everywhere prevents deadlocks.
     list(Device.objects.select_for_update(no_key=weaker).filter(pk__in=pks).order_by("pk").values_list("pk", flat=True))
 

@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import DatabaseError
@@ -143,6 +144,8 @@ class DiscoverNeighbors(Job):
         for device in self.selected_devices(devices, locations, roles, tags):
             try:
                 targets[device] = connection_arguments(device)
+            except SoftTimeLimitExceeded:
+                raise
             except Exception as error:  # pylint: disable=broad-exception-caught
                 failed += 1
                 self.logger.error("Cannot connect: %s", error, extra={"object": device})

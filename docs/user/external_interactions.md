@@ -33,4 +33,4 @@ Only `local_port` is required for a neighbor. `remote_chassis_id` and `collected
 
 To send a report, you need permission to view the device and to add neighbor reports. To replace a report, you also need permission to change neighbor reports.
 
-`/api/plugins/topology/discovered-neighbors/` lists single neighbors with the devices and interfaces that they match. For example, `?in_nautobot=false` returns those whose device is not in Nautobot.
+`/api/plugins/topology/discovered-neighbors/` lists single neighbors with the devices and interfaces that they match. For example, `?in_nautobot=false` returns those without a matching device that you may view.
